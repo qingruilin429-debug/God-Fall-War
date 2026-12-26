@@ -1,0 +1,745 @@
+import type { LobbySlot, RoomStateMsg } from '../net/onlineClient';
+import { COMBO_ROUTES, EVO_SEGMENTS_REQUIRED, FORMS } from '../sim/data';
+import type { AiDifficulty, FighterState, GameMode, QtePrompt, SimEvent } from '../sim/types';
+
+interface FloatingText {
+  x: number;
+  y: number;
+  z: number;
+  text: string;
+  color: string;
+  scale: number;
+  ttl: number;
+  maxTtl: number;
+}
+
+interface Announcement {
+  text: string;
+  color: string;
+  ttl: number;
+}
+
+export interface HudCallbacks {
+  onSelectMode: (mode: GameMode) => void;
+  onReset: () => void;
+  onGrantResonance: () => void;
+  onCycleForm: () => void;
+  onToggleMute: (muted: boolean) => void;
+  onToggleCamera: () => void;
+  onCycleDifficulty: () => AiDifficulty;
+  onStartLocal: (mode: GameMode, diff: AiDifficulty) => void;
+  onCreateOnline: (serverUrl: string, mode: '1v1' | '2v2', name: string) => void;
+  onJoinOnline: (serverUrl: string, roomId: string, name: string) => void;
+  onOnlineStart: () => void;
+  onOnlineSetBot: (slotId: string, enabled: boolean, diff: AiDifficulty) => void;
+  onOnlineSwitchSlot: (slotId: string) => void;
+}
+
+const KEY_HINT: Record<string, string> = {
+  A: 'A (键J)',
+  X: 'X (键U)',
+  Y: 'Y (键I)',
+  B: 'B (键O)',
+  LT: 'LT (空格)',
+};
+
+export class Hud {
+  private root: HTMLElement;
+  private topbarLeft: HTMLElement;
+  private topbarRight: HTMLElement;
+  private gpPill: HTMLElement;
+  private modeTrainBtn: HTMLButtonElement;
+  private mode1Btn: HTMLButtonElement;
+  private mode2Btn: HTMLButtonElement;
+  private qteLayer: HTMLElement;
+  private bannerStack: HTMLElement;
+  private bottomLeft: HTMLElement;
+  private routeDrawer: HTMLElement;
+  private skillDock: HTMLElement;
+  private toggleRoutesBtn: HTMLButtonElement;
+  private floatLayer: HTMLElement;
+  private winLayer: HTMLElement;
+  private divineFlash: HTMLElement;
+  private cineTop: HTMLElement;
+  private cineBot: HTMLElement;
+  private cineBanner: HTMLElement;
+  private cineTitleEl: HTMLElement;
+  private cineSubEl: HTMLElement;
+  private cineDescEl: HTMLElement;
+  private roundBanner: HTMLElement;
+  private roundBannerText: HTMLElement;
+  private lobbyOverlay: HTMLElement;
+  private lobbyOpen = true;
+  private lobbyMode: GameMode = 'training';
+  private lobbyBotDiff: AiDifficulty = 'rookie';
+  private lobbyOnlineMode = false;
+  private onlineState: RoomStateMsg | null = null;
+  private onlineError = '';
+  private onlineClientId: string | null = null;
+  private cb: HudCallbacks;
+  private flashAlpha = 0;
+
+  private floats: FloatingText[] = [];
+  private announcements: Announcement[] = [];
+  private guideOpen = false;
+  private muted = false;
+  private lastWinnerTeam: -1 | 0 | 1 = -1;
+  private cdShakeTimers: Record<string, number> = {};
+
+  constructor(root: HTMLElement, cb: HudCallbacks) {
+    this.root = root;
+    this.cb = cb;
+    this.root.innerHTML = `
+      <div class="divine-flash"></div>
+      <div class="cine-bar top"></div>
+      <div class="cine-bar bottom"></div>
+      <div class="cine-banner"><div class="cine-sub"></div><div class="cine-title"></div><div class="cine-desc"></div></div>
+      <div class="round-banner"><div class="round-banner-text">WAIT...</div></div>
+      <div class="lobby-overlay"></div>
+      <div class="float-layer"></div>
+      <div class="topbar">
+        <div class="team-col left"></div>
+        <div class="center-ctrl">
+          <div class="mode-btns">
+            <button class="btn" data-action="lobby" title="打开开始大厅 / 选队 / 添加人机 / 跨地联机">大厅</button>
+            <button class="btn" data-action="mt" title="木桩靶子不会攻击或打断，安心练习连招与神明进化">练习场(靶子)</button>
+            <button class="btn" data-action="m1">1v1 决斗</button>
+            <button class="btn" data-action="m2">2v2 神明混战</button>
+            <button class="btn" data-action="res" title="测试用：立刻拉满你的共鸣值，按 L3/F 体验分段 QTE 进化">满共鸣</button>
+            <button class="btn" data-action="form" title="测试用：一键轮换预览 素体 / 火 / 雷 / 水 / 巫 一二阶武器与被动">换神预览</button>
+            <button class="btn" data-action="cam" title="方向键↑ / 键C：切换锁定视角与自由360°环绕视角">视角:锁定</button>
+            <button class="btn" data-action="diff" title="切换机器人难度：新手（练习）/ 中等（复制体标准）/ 困难（原满强度）">AI:新手</button>
+            <button class="btn" data-action="mute" title="开关打击音效">音效开</button>
+            <button class="btn" data-action="rst">重开</button>
+          </div>
+          <div class="gp-pill">未检测到手柄 · 临时键盘 WASD / J / U I O / 空格 / Tab / E / F</div>
+        </div>
+        <div class="team-col right"></div>
+      </div>
+      <div class="banner-stack"></div>
+      <div class="qte-overlay"></div>
+      <div class="bottom-left"></div>
+      <div class="bottom-right">
+        <div class="route-drawer" style="display:none"></div>
+        <div style="display:flex;gap:5px;align-items:stretch">
+          <div class="skill-dock"></div>
+          <button class="btn" id="toggle-routes" style="height:46px;padding:0 10px;font-size:10px">连招</button>
+        </div>
+      </div>
+      <div class="win-overlay" style="display:none"></div>
+    `;
+
+    this.topbarLeft = this.root.querySelector('.team-col.left')!;
+    this.topbarRight = this.root.querySelector('.team-col.right')!;
+    this.gpPill = this.root.querySelector('.gp-pill')!;
+    this.modeTrainBtn = this.root.querySelector('[data-action="mt"]')!;
+    this.mode1Btn = this.root.querySelector('[data-action="m1"]')!;
+    this.mode2Btn = this.root.querySelector('[data-action="m2"]')!;
+    this.qteLayer = this.root.querySelector('.qte-overlay')!;
+    this.bannerStack = this.root.querySelector('.banner-stack')!;
+    this.bottomLeft = this.root.querySelector('.bottom-left')!;
+    this.routeDrawer = this.root.querySelector('.route-drawer')!;
+    this.skillDock = this.root.querySelector('.skill-dock')!;
+    this.toggleRoutesBtn = this.root.querySelector('#toggle-routes')!;
+    this.toggleRoutesBtn.onclick = () => {
+      this.guideOpen = !this.guideOpen;
+      this.routeDrawer.style.display = this.guideOpen ? 'block' : 'none';
+      this.toggleRoutesBtn.textContent = this.guideOpen ? '收起' : '连招';
+      this.toggleRoutesBtn.classList.toggle('active', this.guideOpen);
+    };
+    this.floatLayer = this.root.querySelector('.float-layer')!;
+    this.divineFlash = this.root.querySelector('.divine-flash')!;
+    this.cineTop = this.root.querySelector('.cine-bar.top')!;
+    this.cineBot = this.root.querySelector('.cine-bar.bottom')!;
+    this.cineBanner = this.root.querySelector('.cine-banner')!;
+    this.roundBanner = this.root.querySelector('.round-banner')!;
+    this.roundBannerText = this.root.querySelector('.round-banner-text')!;
+    this.lobbyOverlay = this.root.querySelector('.lobby-overlay')!;
+    this.cineTitleEl = this.root.querySelector('.cine-title')!;
+    this.cineSubEl = this.root.querySelector('.cine-sub')!;
+    this.cineDescEl = this.root.querySelector('.cine-desc')!;
+    this.winLayer = this.root.querySelector('.win-overlay')!;
+    this.winLayer.innerHTML = `
+      <div class="win-title"></div>
+      <button class="btn active" style="font-size:16px;padding:10px 26px" id="win-retry">再来一局</button>
+    `;
+    this.winLayer.querySelector('#win-retry')?.addEventListener('click', () => cb.onReset());
+
+    this.modeTrainBtn.onclick = () => cb.onSelectMode('training');
+    this.mode1Btn.onclick = () => cb.onSelectMode('1v1');
+    this.mode2Btn.onclick = () => cb.onSelectMode('2v2');
+    this.root.querySelector('[data-action="lobby"]')!.addEventListener('click', () => {
+      this.lobbyOpen = true;
+      this.renderLobby();
+    });
+    this.renderLobby();
+    this.root.querySelector('[data-action="rst"]')!.addEventListener('click', () => cb.onReset());
+    this.root.querySelector('[data-action="res"]')!.addEventListener('click', () => cb.onGrantResonance());
+    this.root.querySelector('[data-action="form"]')!.addEventListener('click', () => cb.onCycleForm());
+    this.root.querySelector('[data-action="cam"]')!.addEventListener('click', () => cb.onToggleCamera());
+    const diffBtn = this.root.querySelector('[data-action="diff"]') as HTMLButtonElement;
+    const diffLabels: Record<AiDifficulty, string> = { rookie: 'AI:新手', normal: 'AI:中等', hard: 'AI:困难' };
+    diffBtn.onclick = () => {
+      const next = cb.onCycleDifficulty();
+      diffBtn.textContent = diffLabels[next];
+      diffBtn.classList.toggle('active', next === 'hard');
+    };
+    const muteBtn = this.root.querySelector('[data-action="mute"]') as HTMLButtonElement;
+    muteBtn.onclick = () => {
+      this.muted = !this.muted;
+      cb.onToggleMute(this.muted);
+      muteBtn.textContent = this.muted ? '静音' : '音效';
+    };
+  }
+
+  public pushEvents(events: SimEvent[]): void {
+    for (const ev of events) {
+      if (ev.kind === 'cd_blocked') {
+        if (ev.fighterId === 'p1' && ev.text) {
+          this.cdShakeTimers[ev.text] = 22; // ~0.37s unmistakable shake + red highlight!
+        }
+        continue;
+      }
+      const hex = `#${ev.colorHex.toString(16).padStart(6, '0')}`;
+      if (ev.text) {
+        this.floats.push({
+          x: ev.x,
+          y: ev.y + 0.5,
+          z: ev.z,
+          text: ev.text,
+          color: hex,
+          scale: ev.scale ?? 1,
+          ttl: 56,
+          maxTtl: 56,
+        });
+      }
+      if (
+        ev.kind === 'perfect_dodge' ||
+        ev.kind === 'evo_segment' ||
+        ev.kind === 'evo_complete' ||
+        ev.kind === 'bond_trigger' ||
+        ev.kind === 'escape_success' ||
+        ev.kind === 'fire_burst_escape' ||
+        ev.kind === 'water_blink' ||
+        ev.kind === 'evo_rechoose' ||
+        ev.kind === 'element_reaction' ||
+        ev.kind === 'red_flash'
+      ) {
+        this.announcements.unshift({ text: ev.text ?? '', color: hex, ttl: 165 });
+        if (this.announcements.length > 3) this.announcements.pop();
+        if (ev.kind === 'evo_complete' || ev.kind === 'bond_trigger') {
+          this.flashAlpha = 0.26;
+          this.divineFlash.style.background = `radial-gradient(circle, rgba(255,255,255,0.45) 0%, ${hex}44 45%, transparent 78%)`;
+        } else if (ev.kind === 'evo_segment') {
+          this.flashAlpha = 0.14;
+          this.divineFlash.style.background = `radial-gradient(circle, ${hex}3a 0%, transparent 70%)`;
+        }
+      }
+    }
+  }
+
+  private renderFighterCard(f: FighterState, isFocused: boolean): string {
+    const form = FORMS[f.form];
+    const hpPct = Math.max(0, Math.min(100, (f.hp / f.maxHp) * 100));
+    const shPct = Math.max(0, Math.min(100, (f.shieldHp / f.maxHp) * 100));
+    const resPct = Math.max(0, Math.min(100, f.resonance));
+    const hpColor = f.team === 0 ? 'linear-gradient(90deg,#0ea5e9,#38bdf8)' : 'linear-gradient(90deg,#e11d48,#fb7185)';
+
+    const dots = Array.from({ length: EVO_SEGMENTS_REQUIRED })
+      .map((_, i) => `<span class="seg-dot ${i < f.evoSegmentsDone ? 'done' : ''}"></span>`)
+      .join('');
+
+    return `
+      <div class="fighter-card ${isFocused ? 'focused' : ''}">
+        <div class="card-head">
+          <strong>${f.name}</strong>
+          <span class="form-badge" style="color:${form.cssColor}">${form.name}${form.tier > 0 ? ` · ${form.tier}阶` : ''}</span>
+          <span>${f.hp}/${f.maxHp}</span>
+        </div>
+        <div class="bar-wrap">
+          <div class="hp-fill" style="width:${hpPct}%;background:${hpColor}"></div>
+          ${shPct > 0 ? `<div class="shield-fill" style="width:${shPct}%"></div>` : ''}
+        </div>
+        <div class="sub-row">
+          <span style="font-size:10px;color:#94a3b8">共鸣</span>
+          <div class="res-wrap"><div class="res-fill" style="width:${resPct}%"></div></div>
+          <div class="seg-dots" title="分段进化进度（中断不清空）">${dots}</div>
+        </div>
+      </div>
+    `;
+  }
+
+  private renderQteBox(qte: QtePrompt): string {
+    const pct = Math.max(0, Math.min(100, (qte.timer / qte.maxTimer) * 100));
+    const secLeft = (qte.timer / 60).toFixed(1);
+    const cls = qte.kind === 'escape' ? 'escape' : qte.kind === 'bond' ? 'bond' : '';
+    const buttonsHtml = qte.buttons
+      .map((b, i) => {
+        const state = i < qte.index ? 'done' : i === qte.index ? 'current' : '';
+        return `<div class="qte-key ${state}" title="${KEY_HINT[b] ?? b}">${b}</div>`;
+      })
+      .join('');
+
+    return `
+      <div class="qte-box ${cls}">
+        <div class="qte-title">${qte.label} <span style="color:#fff;font-size:13px">(${secLeft}s)</span></div>
+        <div class="qte-keys">${buttonsHtml}</div>
+        <div class="qte-timer"><div style="width:${pct}%"></div></div>
+        <div style="font-size:11px;color:#94a3b8;margin-top:6px">
+          ${qte.kind === 'evo' ? '可边移动边按！按错/按LT将退出并保留已锁段数，再按 L3(键F) 重试' : '按手柄对应键 (或 U/I/O/J/空格)'}
+        </div>
+      </div>
+    `;
+  }
+
+  public setOnlineState(state: RoomStateMsg | null, clientId: string | null, err = ''): void {
+    this.onlineState = state;
+    this.onlineClientId = clientId;
+    this.onlineError = err;
+    if (this.lobbyOpen) this.renderLobby();
+  }
+
+  public closeLobby(): void {
+    this.lobbyOpen = false;
+    this.lobbyOverlay.style.display = 'none';
+  }
+
+  private renderLobby(): void {
+    this.lobbyOverlay.style.display = this.lobbyOpen ? 'flex' : 'none';
+    if (!this.lobbyOpen) return;
+
+    const isOnline = this.lobbyOnlineMode;
+    const room = this.onlineState;
+    const isHost = Boolean(room && room.hostId === this.onlineClientId);
+    const diffName: Record<AiDifficulty, string> = { rookie: '新手', normal: '中等', hard: '困难' };
+
+    const renderLocalSlots = (team: 0 | 1) => {
+      if (this.lobbyMode === 'training' || this.lobbyMode === '1v1') {
+        if (team === 0) return `<div class="slot-row"><span>你 · 觉醒者 (P1)</span><span style="color:#38bdf8">本地</span></div>`;
+        return `<div class="slot-row"><span>${this.lobbyMode === 'training' ? '木桩靶子' : `人机 · ${diffName[this.lobbyBotDiff]}`}</span><button class="btn" data-lobby="diff">${this.lobbyMode === 'training' ? '靶子' : '切换难度'}</button></div>`;
+      }
+      if (team === 0) {
+        return `<div class="slot-row"><span>你 · 觉醒者 (P1)</span><span style="color:#38bdf8">队长</span></div><div class="slot-row"><span>人机队友 · ${diffName[this.lobbyBotDiff]}</span><button class="btn" data-lobby="diff">切换难度</button></div>`;
+      }
+      return `<div class="slot-row"><span>敌方A · ${diffName[this.lobbyBotDiff]}</span><span style="color:#fb7185">AI</span></div><div class="slot-row"><span>敌方B · ${diffName[this.lobbyBotDiff]}</span><span style="color:#fb7185">AI</span></div>`;
+    };
+
+    const renderOnlineSlots = (team: 0 | 1) => {
+      if (!room) return `<div class="slot-row" style="color:#94a3b8">请先创建或加入房间</div>`;
+      return room.slots
+        .filter((s: LobbySlot) => s.team === team)
+        .map((s: LobbySlot) => {
+          const badge =
+            s.kind === 'human'
+              ? `<span style="color:#38bdf8">${s.clientId === this.onlineClientId ? '你' : '玩家'}</span>`
+              : s.kind === 'bot'
+                ? `<button class="btn" data-slot-bot="${s.slotId}" ${isHost ? '' : 'disabled'}>移除人机</button>`
+                : isHost
+                  ? `<button class="btn" data-slot-addbot="${s.slotId}">+ 人机</button>`
+                  : `<button class="btn" data-slot-move="${s.slotId}">换到此队</button>`;
+          return `<div class="slot-row"><span>${s.name}</span>${badge}</div>`;
+        })
+        .join('');
+    };
+
+    this.lobbyOverlay.innerHTML = `
+      <div class="lobby-card">
+        <div>
+          <div class="lobby-title">神陨裂隙 · MYTH BREAKER 3D</div>
+          <div class="lobby-sub">选择模式与队伍 · 支持添加人机 & 跨地房间联机（公网 WebSocket/WSS）</div>
+        </div>
+        <div class="lobby-tabs">
+          <button class="btn ${!isOnline && this.lobbyMode === 'training' ? 'active' : ''}" data-lobby-mode="training">练习场(靶子)</button>
+          <button class="btn ${!isOnline && this.lobbyMode === '1v1' ? 'active' : ''}" data-lobby-mode="1v1">本地 1v1</button>
+          <button class="btn ${!isOnline && this.lobbyMode === '2v2' ? 'active' : ''}" data-lobby-mode="2v2">本地 2v2</button>
+          <button class="btn ${isOnline ? 'active' : ''}" data-lobby-mode="online">跨地联机 (房间号)</button>
+        </div>
+        ${
+          isOnline
+            ? `
+          <div class="online-bar">
+            <input class="lobby-input" id="srv-url" value="ws://localhost:8080" placeholder="wss://你的服务器域名" />
+            <input class="lobby-input" id="room-code" value="${room?.roomId ?? ''}" placeholder="输入房间号" />
+            <button class="btn active" data-lobby="create">创建房间</button>
+            <button class="btn" data-lobby="join">加入</button>
+          </div>
+          ${room ? `<div style="font-size:12px;color:#fde047">当前房间号: <strong>${room.roomId}</strong> (${room.mode}) · ${isHost ? '你是房主' : '等待房主开始'}</div>` : ''}
+          ${this.onlineError ? `<div style="font-size:12px;color:#fb7185">${this.onlineError}</div>` : ''}
+        `
+            : ''
+        }
+        <div class="lobby-teams">
+          <div class="team-box"><div class="team-box-head">A 队（蓝方）</div>${isOnline ? renderOnlineSlots(0) : renderLocalSlots(0)}</div>
+          <div class="team-box red"><div class="team-box-head">B 队（红方）</div>${isOnline ? renderOnlineSlots(1) : renderLocalSlots(1)}</div>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
+          <div style="font-size:11px;color:#94a3b8">开局相隔 8m · 1.5s 准备后开始 · 方向键→开关锁定 · ↑自由视角 · ↓重开</div>
+          ${
+            isOnline
+              ? `<button class="lobby-start-btn" data-lobby="online-start" ${room && isHost ? '' : 'disabled'}>${room ? (isHost ? '开始联机对战' : '等待房主…') : '未进房间'}</button>`
+              : `<button class="lobby-start-btn" data-lobby="local-start">开始战斗</button>`
+          }
+        </div>
+      </div>
+    `;
+
+    this.lobbyOverlay.querySelectorAll('[data-lobby-mode]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const m = el.getAttribute('data-lobby-mode');
+        if (m === 'online') {
+          this.lobbyOnlineMode = true;
+        } else {
+          this.lobbyOnlineMode = false;
+          this.lobbyMode = (m as GameMode) || 'training';
+        }
+        this.renderLobby();
+      });
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="diff"]')?.addEventListener('click', () => {
+      const order: AiDifficulty[] = ['rookie', 'normal', 'hard'];
+      this.lobbyBotDiff = order[(order.indexOf(this.lobbyBotDiff) + 1) % order.length];
+      this.renderLobby();
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="local-start"]')?.addEventListener('click', () => {
+      this.closeLobby();
+      this.cb.onStartLocal(this.lobbyMode, this.lobbyBotDiff);
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="create"]')?.addEventListener('click', () => {
+      const url = (this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement).value.trim() || 'ws://localhost:8080';
+      this.cb.onCreateOnline(url, this.lobbyMode === '2v2' ? '2v2' : '1v1', '玩家');
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="join"]')?.addEventListener('click', () => {
+      const url = (this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement).value.trim() || 'ws://localhost:8080';
+      const code = (this.lobbyOverlay.querySelector('#room-code') as HTMLInputElement).value.trim().toUpperCase();
+      if (code) this.cb.onJoinOnline(url, code, '玩家');
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="online-start"]')?.addEventListener('click', () => {
+      this.cb.onOnlineStart();
+    });
+    this.lobbyOverlay.querySelectorAll('[data-slot-addbot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const slotId = el.getAttribute('data-slot-addbot')!;
+        this.cb.onOnlineSetBot(slotId, true, this.lobbyBotDiff);
+      });
+    });
+    this.lobbyOverlay.querySelectorAll('[data-slot-bot]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const slotId = el.getAttribute('data-slot-bot')!;
+        this.cb.onOnlineSetBot(slotId, false, this.lobbyBotDiff);
+      });
+    });
+    this.lobbyOverlay.querySelectorAll('[data-slot-move]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const slotId = el.getAttribute('data-slot-move')!;
+        this.cb.onOnlineSwitchSlot(slotId);
+      });
+    });
+  }
+
+  public update(
+    mode: GameMode,
+    fighters: FighterState[],
+    winnerTeam: -1 | 0 | 1,
+    gamepadConnected: boolean,
+    gamepadName: string,
+    project: (x: number, y: number, z: number) => { x: number; y: number; visible: boolean },
+    onReset: () => void,
+    playerMinionCount = 0,
+    cine?: { active: boolean; title: string; sub: string; desc?: string; colorHex: number; progress?: number },
+    cameraMode: 'locked' | 'free' = 'locked',
+    roundStartTimer = 0,
+    startHoldFrames = 0,
+  ): void {
+    // Centered Wait... -> START! banner!
+    if (!this.lobbyOpen && (roundStartTimer > 0 || startHoldFrames > 0)) {
+      const isStart = roundStartTimer === 0 && startHoldFrames > 0;
+      this.roundBanner.classList.add('show');
+      this.roundBanner.classList.toggle('start', isStart);
+      this.roundBannerText.textContent = isStart ? 'START!' : 'WAIT...';
+    } else {
+      this.roundBanner.classList.remove('show', 'start');
+    }
+    const camBtn = this.root.querySelector('[data-action="cam"]');
+    if (camBtn) {
+      camBtn.textContent = cameraMode === 'free' ? '视角:自由' : '视角:锁定';
+      camBtn.classList.toggle('active', cameraMode === 'free');
+    }
+    const showCine = Boolean(cine?.active);
+    this.cineTop.classList.toggle('open', showCine);
+    this.cineBot.classList.toggle('open', showCine);
+    // Bookmark ribbon slides in right after the deity merges (progress 0.34 -> 0.86) and smoothly retracts on landing!
+    const p = cine?.progress ?? 0;
+    const showRibbon = showCine && p >= 0.3 && p <= 0.88;
+    this.cineBanner.classList.toggle('open', showRibbon);
+    if (showCine && cine) {
+      const hex = `#${cine.colorHex.toString(16).padStart(6, '0')}`;
+      this.cineBanner.style.borderColor = hex;
+      this.cineTitleEl.textContent = cine.title;
+      this.cineSubEl.textContent = cine.sub;
+      this.cineDescEl.textContent = cine.desc ?? '';
+      this.cineSubEl.style.color = hex;
+      this.cineTitleEl.style.textShadow = `0 0 28px ${hex}, 0 4px 16px rgba(0,0,0,0.95)`;
+    }
+    this.modeTrainBtn.classList.toggle('active', mode === 'training');
+    this.mode1Btn.classList.toggle('active', mode === '1v1');
+    this.mode2Btn.classList.toggle('active', mode === '2v2');
+
+    if (gamepadConnected) {
+      this.gpPill.classList.add('ok');
+      this.gpPill.textContent = `已连接手柄: ${gamepadName.slice(0, 28)}`;
+    } else {
+      this.gpPill.classList.remove('ok');
+      this.gpPill.textContent = '键盘测试: WASD / J(A) U(技1) I(技2) O(技3) / 空格(LT) / Tab(LB) / E(技4) / F(L3进化) / R(R3重选)';
+    }
+
+    const player = fighters.find((f) => f.isPlayerControlled) ?? fighters[0];
+    this.topbarLeft.innerHTML = fighters
+      .filter((f) => f.team === 0 && !f.isClone)
+      .map((f) => this.renderFighterCard(f, false))
+      .join('');
+    this.topbarRight.innerHTML = fighters
+      .filter((f) => f.team === 1 && !f.isClone)
+      .map((f) => this.renderFighterCard(f, f.id === player?.targetId))
+      .join('');
+
+    // Announcements
+    for (let i = this.announcements.length - 1; i >= 0; i--) {
+      this.announcements[i].ttl--;
+      if (this.announcements[i].ttl <= 0) this.announcements.splice(i, 1);
+    }
+    this.bannerStack.innerHTML = this.announcements
+      .map((a) => `<div class="banner-item" style="color:${a.color}">${a.text}</div>`)
+      .join('');
+
+    // Decay divine screen flash
+    if (this.flashAlpha > 0.01) {
+      this.flashAlpha = Math.max(0, this.flashAlpha - 0.032);
+      this.divineFlash.style.opacity = this.flashAlpha.toFixed(2);
+    } else if (this.divineFlash.style.opacity !== '0') {
+      this.divineFlash.style.opacity = '0';
+    }
+
+    // Active QTE & R3->L3 Deity Picker overlays for player
+    const qtes: string[] = [];
+    if (player?.evoPickActive) {
+      qtes.push(`
+        <div class="qte-box">
+          <div class="qte-title">指定转职神明 (选后打任意1套连招激活3段QTE)</div>
+          <div class="qte-keys" style="gap:12px">
+            <div class="qte-key current" style="border-color:#f97316;color:#fb923c;min-width:92px;font-size:13px">X 火·普罗</div>
+            <div class="qte-key current" style="border-color:#38bdf8;color:#7dd3fc;min-width:92px;font-size:13px">Y 雷·宙斯</div>
+            <div class="qte-key current" style="border-color:#06b6d4;color:#22d3ee;min-width:92px;font-size:13px">B 水·波塞冬</div>
+            <div class="qte-key current" style="border-color:#a855f7;color:#c084fc;min-width:92px;font-size:13px">A 巫·赫卡忒</div>
+          </div>
+          <div style="font-size:11px;color:#94a3b8">键盘对应: U(火) / I(雷) / O(水) / J(巫) · R3(R) 可随时重选</div>
+        </div>
+      `);
+    }
+    if (player?.evoQte) qtes.push(this.renderQteBox(player.evoQte));
+    if (player?.skill4Qte) qtes.push(this.renderQteBox(player.skill4Qte));
+    if (player?.waterStepQte) qtes.push(this.renderQteBox(player.waterStepQte));
+    if (player?.escapeQte) qtes.push(this.renderQteBox(player.escapeQte));
+    if (player?.bondQte) qtes.push(this.renderQteBox(player.bondQte));
+    this.qteLayer.innerHTML = qtes.join('');
+
+    // Bottom-left player card
+    if (player) {
+      const form = FORMS[player.form];
+      const famNames: Record<string, string> = {
+        fire: '普罗米修斯(火)',
+        thunder: '宙斯(雷)',
+        water: '波塞冬(水)',
+        witch: '赫卡忒(巫)',
+      };
+      const bestFam =
+        player.evoTargetFamily ??
+        (Object.entries({
+          fire: player.affinityFire,
+          thunder: player.affinityThunder,
+          water: player.affinityWater,
+          witch: player.affinityWitch,
+        }).sort((a, b) => b[1] - a[1])[0]?.[0] || 'fire');
+      const nextFamily = famNames[bestFam] ?? '普罗米修斯(火)';
+      const pills: string[] = [];
+      if (player.comboCount > 1) pills.push(`<span class="pill" style="color:#fde047">${player.comboCount} 连击</span>`);
+      if (player.counterWindow > 0) pills.push(`<span class="pill counter">反打强化激活 (${(player.counterWindow / 60).toFixed(1)}s)</span>`);
+      if (player.evoRechooseReady && !player.evoTargetFamily) {
+        pills.push(`<span class="pill evo-ready">已回退 · 按 L3(F) 选职业(X火/Y雷/B水/A巫)</span>`);
+      } else if (player.evoRechooseReady && player.evoTargetFamily) {
+        pills.push(`<span class="pill evo-ready">已选 ${nextFamily} · 打任意1套连招激活QTE</span>`);
+      } else if (player.canTriggerEvo && !player.evoQte) {
+        pills.push(`<span class="pill evo-ready">按 L3(F) 进化 · R3(R) 回退重选</span>`);
+      }
+      if (player.evoTier >= 1 && player.skill4Cooldown <= 0) pills.push(`<span class="pill counter">技4就绪 · 按 RT(E)</span>`);
+      if (player.paralysisStunFrames > 0) pills.push(`<span class="pill" style="color:#7dd3fc">麻痹僵直!</span>`);
+      if ((player.dragonFormFrames ?? 0) > 0) pills.push(`<span class="pill counter">游龙形态 ${((player.dragonFormFrames ?? 0) / 60).toFixed(1)}s</span>`);
+      if ((player.zeusDomainFrames ?? 0) > 0) pills.push(`<span class="pill counter">雷霆领域 ${((player.zeusDomainFrames ?? 0) / 60).toFixed(1)}s</span>`);
+      if ((player.blindFrames ?? 0) > 0) pills.push(`<span class="pill" style="color:#e2e8f0">蒸汽致盲!</span>`);
+      if ((player.soulBurnFrames ?? 0) > 0) pills.push(`<span class="pill" style="color:#c084fc">冥火减速</span>`);
+      const myClone = fighters.find((c) => c.isClone && c.ownerId === player.id && c.hp > 0);
+      if (myClone) {
+        const mTag = (myClone.cloneMorphFrames ?? 0) > 0 ? `·化形${((myClone.cloneMorphFrames ?? 0) / 60).toFixed(0)}s` : '';
+        pills.push(`<span class="pill" style="color:#c084fc">复制体 ${Math.ceil(myClone.hp)}/${myClone.maxHp}${mTag}</span>`);
+      } else if (playerMinionCount > 0) {
+        pills.push(`<span class="pill" style="color:#e879f9">傀儡 ${playerMinionCount}</span>`);
+      }
+      if (player.state === 'knockdown' && player.stateFrame >= player.wakeupReadyFrame) {
+        pills.push(`<span class="pill counter">可按 LT / 空格 起身!</span>`);
+      }
+      if (player.lastActionTimer > 0 && player.lastActionLabel) {
+        pills.push(`<span class="pill">${player.lastActionLabel}</span>`);
+      }
+
+      this.bottomLeft.innerHTML = `
+        <div class="bl-title" style="color:${form.cssColor}">
+          ${form.name} <span style="font-size:10px;opacity:0.75">${form.title}</span>
+        </div>
+        <div class="bl-meta">${form.prosText}</div>
+        <div class="aff-row">
+          <span style="color:#fb923c">火${player.affinityFire}</span>
+          <span style="color:#38bdf8">雷${player.affinityThunder}</span>
+          <span style="color:#22d3ee">水${player.affinityWater}</span>
+          <span style="color:#c084fc">巫${player.affinityWitch}</span>
+          <span style="color:#fde047">→${nextFamily}</span>
+        </div>
+        ${pills.length > 0 ? `<div class="bl-status">${pills.join('')}</div>` : ''}
+      `;
+
+      // Tick cooldown-blocked shake timers
+      for (const k of Object.keys(this.cdShakeTimers)) {
+        if (this.cdShakeTimers[k] > 0) this.cdShakeTimers[k]--;
+      }
+      const shakeStyle = (k: string) => {
+        const t = this.cdShakeTimers[k] ?? 0;
+        if (t <= 0) return '';
+        const px = Math.round(Math.sin(t * 2.1) * 7 * (t / 22));
+        return `border-color:#fb7185;background:rgba(244,63,94,0.34);transform:translateX(${px}px)`;
+      };
+
+      const isCounter = player.counterWindow > 0;
+      const maxSkillCd = (k: string) => {
+        if (k === 'LT') return 60; // 1.0s
+        if (k === 'X') {
+          if (FORMS[player.form].family === 'witch') return 1200; // 20s clone death CD
+          return 240; // 4.0s
+        }
+        if (k === 'Y') return 1; // 无CD
+        if (k === 'B') return 78; // 1.3s
+        if (k === 'RT') return 540; // 9.0s
+        return 240;
+      };
+      const slot = (key: string, label: string, cdFrames: number, locked = false, lockedText = '未解锁') => {
+        const onCd = cdFrames > 0;
+        const pct = onCd ? Math.min(100, (cdFrames / maxSkillCd(key)) * 100) : 0;
+        const cls = locked ? 'locked' : onCd ? 'on-cd' : 'ready';
+        return `
+          <div class="skill-slot ${cls}" style="${shakeStyle(key)}">
+            ${onCd ? `<div class="slot-cd-fill" style="height:${pct}%"></div>` : ''}
+            <div class="slot-key">${key}</div>
+            <div class="slot-name">${locked ? lockedText : label}</div>
+            ${onCd ? `<div class="slot-cd">${(cdFrames / 60).toFixed(1)}s</div>` : ''}
+          </div>
+        `;
+      };
+
+      const isWitchCloneAlive =
+        FORMS[player.form].family === 'witch' &&
+        fighters.some((c) => c.isClone && c.ownerId === player.id && c.hp > 0);
+      const s1Name = isCounter
+        ? '强远程'
+        : FORMS[player.form].family === 'witch'
+          ? isWitchCloneAlive
+            ? '在场中'
+            : '唤分身'
+          : '远程';
+      const s2Name = isCounter ? '强反爆' : '弹反';
+      const s3Name = isCounter ? '超突进' : '突进';
+      const s4LabelMap: Record<string, string> = { fire: '陨火', thunder: '天罚', water: '海啸', witch: '群魂' };
+      const s4Label = s4LabelMap[FORMS[player.form].family] ?? '大招';
+
+      this.skillDock.innerHTML = `
+        ${slot('A', '普攻×3', 0)}
+        ${slot('X', s1Name, player.skill1Cooldown, isWitchCloneAlive, '在场中')}
+        ${slot('Y', s2Name, player.skill2Cooldown)}
+        ${slot('B', s3Name, player.skill3Cooldown)}
+        ${slot('RT', s4Label, player.skill4Cooldown, player.evoTier < 1)}
+        ${slot('LT', '闪避', player.dodgeCooldown)}
+      `;
+
+      if (this.guideOpen) {
+        const routesHtml = COMBO_ROUTES.filter((r) => !r.tier2Only || player.evoTier >= 2)
+          .map(
+            (r) =>
+              `<div class="guide-row"><span style="color:#${r.accentHex.toString(16).padStart(6, '0')}">${r.name}</span><span>${r.hint}</span></div>`,
+          )
+          .join('');
+        this.routeDrawer.innerHTML = `
+          <div style="color:#fde047;font-weight:800;margin-bottom:3px">无后摇连招套 (无视CD·结尾击飞)</div>
+          ${routesHtml}
+          <div class="guide-row" style="margin-top:4px;color:#94a3b8"><span>进化 / 重选</span><span class="keycap">L3(F) / R3(R)</span></div>
+          <div class="guide-row" style="color:#94a3b8"><span>自由视角 / 重开</span><span class="keycap">↑(C) / ↓(退格)</span></div>
+        `;
+      }
+      this.routeDrawer.style.display = this.guideOpen ? 'block' : 'none';
+    }
+
+    // Floating 3D text projection
+    const floatHtml: string[] = [];
+    for (let i = this.floats.length - 1; i >= 0; i--) {
+      const fl = this.floats[i];
+      fl.ttl--;
+      fl.y += 0.025;
+      if (fl.ttl <= 0) {
+        this.floats.splice(i, 1);
+        continue;
+      }
+      const p = project(fl.x, fl.y, fl.z);
+      if (!p.visible) continue;
+      const opacity = Math.min(1, (fl.ttl / fl.maxTtl) * 1.4);
+      const size = Math.round(14 * fl.scale);
+      floatHtml.push(
+        `<div class="float-text" style="left:${p.x}px;top:${p.y}px;color:${fl.color};opacity:${opacity};font-size:${size}px">${fl.text}</div>`,
+      );
+    }
+    // Overhead world-space "结印变身中" warning badge for any opponent/teammate channeling QTE!
+    const famShort: Record<string, { label: string; color: string }> = {
+      fire: { label: '火', color: '#fb923c' },
+      thunder: { label: '雷', color: '#38bdf8' },
+      water: { label: '水', color: '#22d3ee' },
+      witch: { label: '巫', color: '#c084fc' },
+    };
+    for (const f of fighters) {
+      if (f.id === player?.id || f.state !== 'qte_evo' || !f.evoQte) continue;
+      const p = project(f.x, f.y + 3.05, f.z);
+      if (!p.visible) continue;
+      const info = famShort[f.evoTargetFamily ?? 'fire'] ?? famShort.fire;
+      const pct = Math.max(0, Math.min(100, (f.evoQte.timer / f.evoQte.maxTimer) * 100));
+      const tag = f.team !== player?.team ? '可打断!' : '掩护!';
+      floatHtml.push(
+        `<div class="float-text" style="left:${p.x}px;top:${p.y}px;font-size:12px;background:rgba(9,13,28,0.88);border:1.5px solid ${info.color};padding:3px 9px;border-radius:8px;color:${info.color};box-shadow:0 0 12px ${info.color}66">
+          ✦ 结印变身中 · ${info.label} ${f.evoSegmentsDone + 1}/3段 (${tag})
+          <div style="height:3px;background:rgba(255,255,255,0.2);border-radius:4px;margin-top:2px;overflow:hidden">
+            <div style="height:100%;width:${pct}%;background:${info.color}"></div>
+          </div>
+        </div>`,
+      );
+    }
+
+    this.floatLayer.innerHTML = floatHtml.join('');
+
+    // Win overlay (only toggle/update text when state changes so button click never gets wiped!)
+    if (winnerTeam !== this.lastWinnerTeam) {
+      this.lastWinnerTeam = winnerTeam;
+      if (winnerTeam !== -1) {
+        const titleEl = this.winLayer.querySelector('.win-title');
+        if (titleEl) {
+          titleEl.textContent = winnerTeam === 0 ? '奥林匹斯胜利！' : '神格陨落…';
+        }
+        this.winLayer.style.display = 'flex';
+      } else {
+        this.winLayer.style.display = 'none';
+      }
+    }
+    void onReset;
+  }
+}

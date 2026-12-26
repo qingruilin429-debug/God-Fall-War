@@ -1,0 +1,232 @@
+import './styles.css';
+import { SfxEngine } from './audio/sfx';
+import { InputManager } from './input/controller';
+import { OnlineClient } from './net/onlineClient';
+import { Scene3D } from './render/scene3d';
+import { SimpleFightAI } from './sim/ai';
+import { emptyInput, FIXED_DT } from './sim/data';
+import { GameEngine } from './sim/engine';
+import type { AiDifficulty, GameMode, PlayerInput } from './sim/types';
+import { Hud } from './ui/hud';
+
+const canvas = document.getElementById('game-canvas') as HTMLCanvasElement;
+const hudRoot = document.getElementById('hud-root') as HTMLElement;
+
+const engine = new GameEngine('training');
+const ai = new SimpleFightAI();
+const input = new InputManager();
+const scene3d = new Scene3D(canvas);
+const sfx = new SfxEngine();
+const online = new OnlineClient();
+let remoteInputs = new Map<string, PlayerInput>();
+let myOnlineSlotId: string | null = null;
+let inOnlineMatch = false;
+
+const resetMatch = (mode: GameMode = engine.mode) => {
+  ai.reset();
+  engine.reset(mode);
+};
+input.onResetRequested = () => resetMatch(engine.mode);
+input.onToggleCameraRequested = () => {
+  const p1 = engine.getFighter('p1');
+  const next = scene3d.toggleCameraMode(p1);
+  if (p1) {
+    p1.lastActionLabel = next === 'free' ? '视角: 自由 (以人物为中心旋转 · 右摇杆/拖拽)' : '视角: 锁定';
+    p1.lastActionTimer = 150;
+  }
+};
+input.onToggleLockRequested = () => {
+  engine.toggleLockOn();
+};
+input.onSwitchTargetRequested = (dir) => {
+  if (engine.lockOnEnabled && scene3d.cameraMode === 'locked') {
+    const p1 = engine.getFighter('p1');
+    if (p1) engine.switchTarget(p1, dir);
+  }
+};
+
+const CYCLE_FORMS = [
+  'mortal',
+  'prometheus_1',
+  'zeus_1',
+  'poseidon_1',
+  'hecate_1',
+  'prometheus_2',
+  'zeus_2',
+  'poseidon_2',
+  'hecate_2',
+] as const;
+
+const hud = new Hud(hudRoot, {
+  onSelectMode: (mode) => resetMatch(mode),
+  onReset: () => resetMatch(engine.mode),
+  onToggleMute: (muted) => sfx.setMuted(muted),
+  onToggleCamera: () => input.onToggleCameraRequested?.(),
+  onStartLocal: (mode, diff) => {
+    inOnlineMatch = false;
+    online.disconnect();
+    ai.setDifficulty(diff);
+    resetMatch(mode);
+  },
+  onCreateOnline: (url, mode, name) => {
+    online.createRoom(url, mode, name);
+  },
+  onJoinOnline: (url, code, name) => {
+    online.joinRoom(url, code, name);
+  },
+  onOnlineStart: () => {
+    online.startMatch();
+  },
+  onOnlineSetBot: (slotId, enabled, diff) => {
+    online.setBot(slotId, enabled, diff);
+  },
+  onOnlineSwitchSlot: (slotId) => {
+    online.switchToSlot(slotId);
+  },
+  onCycleDifficulty: () => {
+    const order: AiDifficulty[] = ['rookie', 'normal', 'hard'];
+    const next = order[(order.indexOf(ai.difficulty) + 1) % order.length];
+    ai.setDifficulty(next);
+    const p1 = engine.getFighter('p1');
+    if (p1) {
+      const labelMap: Record<AiDifficulty, string> = { rookie: '新手(练习)', normal: '中等(分身级)', hard: '困难(满强度)' };
+      p1.lastActionLabel = `AI难度已切换: ${labelMap[next]}`;
+      p1.lastActionTimer = 140;
+    }
+    return next;
+  },
+  onCycleForm: () => {
+    const p1 = engine.getFighter('p1');
+    if (!p1) return;
+    const idx = CYCLE_FORMS.indexOf(p1.form);
+    const next = CYCLE_FORMS[(idx + 1) % CYCLE_FORMS.length];
+    p1.form = next;
+    p1.evoTier = next === 'mortal' ? 0 : next.endsWith('_2') ? 2 : 1;
+    p1.resonance = 100;
+    p1.evoCooldown = 0;
+    p1.skill1Cooldown = 0;
+    p1.skill2Cooldown = 0;
+    p1.skill3Cooldown = 0;
+    p1.skill4Cooldown = 0;
+    p1.lastActionLabel = `已切换形态预览: ${next}`;
+    p1.lastActionTimer = 150;
+  },
+  onGrantResonance: () => {
+    const p1 = engine.getFighter('p1');
+    if (p1 && p1.evoTier < 2) {
+      p1.resonance = 100;
+      p1.evoCooldown = 0;
+      p1.canTriggerEvo = true;
+      p1.lastActionLabel = '共鸣已满 · 按 L3(左摇杆按下/键F) 开启分段进化!';
+      p1.lastActionTimer = 180;
+    }
+  },
+});
+
+let lastTime = performance.now();
+let accumulator = 0;
+
+online.onRoomUpdate = (state) => {
+  hud.setOnlineState(state, online.clientId, online.errorText);
+};
+online.onMatchStart = (payload) => {
+  inOnlineMatch = true;
+  remoteInputs.clear();
+  const mine = payload.slots.find((s) => s.clientId === online.clientId);
+  myOnlineSlotId = mine?.slotId ?? 'p1';
+  hud.closeLobby();
+  resetMatch(payload.mode);
+};
+online.onRemoteInput = (slotId, _tick, inp) => {
+  if (slotId !== myOnlineSlotId) {
+    remoteInputs.set(slotId, inp);
+  }
+};
+
+function frame(now: number): void {
+  const dt = Math.min(0.05, (now - lastTime) / 1000);
+  lastTime = now;
+  accumulator += dt;
+
+  while (accumulator >= FIXED_DT) {
+    accumulator -= FIXED_DT;
+
+    const inputs: Record<string, PlayerInput> = {};
+    for (const f of engine.fighters) {
+      if (inOnlineMatch && f.id === myOnlineSlotId) {
+        const pInp = input.poll();
+        pInp.camYaw = scene3d.getCameraForwardYaw();
+        inputs[f.id] = pInp;
+        online.sendInput(f.id, engine.tick, pInp);
+      } else if (inOnlineMatch && remoteInputs.has(f.id)) {
+        inputs[f.id] = remoteInputs.get(f.id)!;
+      } else if (f.isPlayerControlled && !inOnlineMatch) {
+        const pInp = input.poll();
+        pInp.camYaw = scene3d.getCameraForwardYaw();
+        inputs[f.id] = pInp;
+      } else if (engine.mode === 'training' && !f.isClone) {
+        inputs[f.id] = emptyInput();
+      } else {
+        inputs[f.id] = ai.compute(engine, f);
+      }
+    }
+
+    engine.updateModelHitboxes(scene3d.getModelHitboxes());
+    engine.step(inputs);
+    const events = engine.drainEvents();
+    if (events.length > 0) {
+      scene3d.spawnEvents(events);
+      hud.pushEvents(events);
+      for (const ev of events) {
+        sfx.playEvent(ev.kind, ev.scale ?? 1);
+        if (ev.kind === 'evo_complete' || ev.kind === 'bond_trigger') {
+          input.rumble(0.85, 0.55, 220);
+        } else if (ev.kind === 'hit' || ev.kind === 'launch') {
+          if (ev.fighterId === 'p1' || ev.targetId === 'p1') {
+            input.rumble(ev.kind === 'launch' ? 0.6 : 0.28, 0.2, 80);
+          }
+        } else if (ev.kind === 'perfect_dodge') {
+          if (ev.fighterId === 'p1') input.rumble(0.35, 0.55, 110);
+        } else if (ev.kind === 'cd_blocked') {
+          if (ev.fighterId === 'p1') input.rumble(0.18, 0.35, 65);
+        }
+      }
+    }
+  }
+
+  scene3d.rotateFreeCamera(input.rightStickX, input.rightStickY, dt);
+  const cineActive = engine.cinematicTimer > 0 && engine.cinematicFighterId !== null;
+  const cineProgress = cineActive ? 1 - engine.cinematicTimer / engine.cinematicMax : 0;
+  scene3d.render(engine.fighters, engine.shake, dt, engine.projectiles, engine.hazards, engine.minions, {
+    active: cineActive,
+    progress: cineProgress,
+    fighterId: engine.cinematicFighterId,
+    colorHex: engine.cinematicColorHex,
+    family: engine.cinematicFamily,
+  }, engine.lockOnEnabled);
+  hud.update(
+    engine.mode,
+    engine.fighters,
+    engine.winnerTeam,
+    input.gamepadConnected,
+    input.gamepadName,
+    (x, y, z) => scene3d.projectToScreen(x, y, z),
+    () => resetMatch(engine.mode),
+    engine.minions.filter((m) => m.ownerId === 'p1').length,
+    {
+      active: cineActive,
+      title: engine.cinematicTitle,
+      sub: engine.cinematicSub,
+      desc: engine.cinematicDesc,
+      colorHex: engine.cinematicColorHex,
+      progress: cineProgress,
+    },
+    scene3d.cameraMode,
+    engine.roundStartTimer,
+    engine.startHoldFrames,
+  );
+
+  requestAnimationFrame(frame);
+}
+
+requestAnimationFrame(frame);
