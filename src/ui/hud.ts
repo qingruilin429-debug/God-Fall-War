@@ -36,11 +36,21 @@ export interface HudCallbacks {
 }
 
 const KEY_HINT: Record<string, string> = {
-  A: 'A (键J)',
-  X: 'X (键U)',
-  Y: 'Y (键I)',
-  B: 'B (键O)',
-  LT: 'LT (空格)',
+  A: 'J (手柄A)',
+  X: 'U/K (手柄X)',
+  Y: 'I (手柄Y)',
+  B: 'O/L (手柄B)',
+  LT: '空格 (手柄LT)',
+  RT: 'R (手柄RT)',
+};
+
+const KB_LABEL: Record<string, string> = {
+  A: 'J',
+  X: 'U',
+  Y: 'I',
+  B: 'O',
+  LT: '空格',
+  RT: 'R',
 };
 
 export class Hud {
@@ -68,6 +78,7 @@ export class Hud {
   private cineDescEl: HTMLElement;
   private roundBanner: HTMLElement;
   private roundBannerText: HTMLElement;
+  private diffBtn: HTMLButtonElement;
   private lobbyOverlay: HTMLElement;
   private lobbyOpen = true;
   private lobbyMode: GameMode = 'training';
@@ -80,6 +91,7 @@ export class Hud {
   private onlineState: RoomStateMsg | null = null;
   private onlineError = '';
   private onlineClientId: string | null = null;
+  private activeDevice: 'keyboard' | 'gamepad' = 'keyboard';
   private cb: HudCallbacks;
   private flashAlpha = 0;
 
@@ -181,13 +193,14 @@ export class Hud {
     this.root.querySelector('[data-action="res"]')!.addEventListener('click', () => cb.onGrantResonance());
     this.root.querySelector('[data-action="form"]')!.addEventListener('click', () => cb.onCycleForm());
     this.root.querySelector('[data-action="cam"]')!.addEventListener('click', () => cb.onToggleCamera());
-    const diffBtn = this.root.querySelector('[data-action="diff"]') as HTMLButtonElement;
+    this.diffBtn = this.root.querySelector('[data-action="diff"]') as HTMLButtonElement;
     const diffLabels: Record<AiDifficulty, string> = { rookie: 'AI:新手', normal: 'AI:中等', hard: 'AI:困难' };
-    diffBtn.onclick = () => {
+    this.diffBtn.onclick = () => {
       const next = cb.onCycleDifficulty();
-      diffBtn.textContent = diffLabels[next];
-      diffBtn.classList.toggle('active', next === 'hard');
+      this.syncDifficultyBtn(next);
+      this.lobbyBotDiff = next;
     };
+    void diffLabels;
     const muteBtn = this.root.querySelector('[data-action="mute"]') as HTMLButtonElement;
     muteBtn.onclick = () => {
       this.muted = !this.muted;
@@ -280,20 +293,29 @@ export class Hud {
     const buttonsHtml = qte.buttons
       .map((b, i) => {
         const state = i < qte.index ? 'done' : i === qte.index ? 'current' : '';
-        return `<div class="qte-key ${state}" title="${KEY_HINT[b] ?? b}">${b}</div>`;
+        const disp = this.activeDevice === 'keyboard' ? (KB_LABEL[b] ?? b) : b;
+        return `<div class="qte-key ${state}" title="${KEY_HINT[b] ?? b}">${disp}</div>`;
       })
       .join('');
 
+    const retryHint = this.activeDevice === 'keyboard' ? '按 Q' : '按 L3';
+    const altHint = this.activeDevice === 'keyboard' ? '按 J/U/I/O/空格' : '按手柄对应键';
     return `
       <div class="qte-box ${cls}">
         <div class="qte-title">${qte.label} <span style="color:#fff;font-size:13px">(${secLeft}s)</span></div>
         <div class="qte-keys">${buttonsHtml}</div>
         <div class="qte-timer"><div style="width:${pct}%"></div></div>
         <div style="font-size:11px;color:#94a3b8;margin-top:6px">
-          ${qte.kind === 'evo' ? '可边移动边按！按错/按LT将退出并保留已锁段数，再按 L3(键F) 重试' : '按手柄对应键 (或 U/I/O/J/空格)'}
+          ${qte.kind === 'evo' ? `可边移动边按！按错/按闪避退出并保留已锁段数，再${retryHint}重试` : altHint}
         </div>
       </div>
     `;
+  }
+
+  public syncDifficultyBtn(diff: AiDifficulty): void {
+    const diffLabels: Record<AiDifficulty, string> = { rookie: 'AI:新手', normal: 'AI:中等', hard: 'AI:困难' };
+    this.diffBtn.textContent = diffLabels[diff];
+    this.diffBtn.classList.toggle('active', diff === 'hard');
   }
 
   public setOnlineState(state: RoomStateMsg | null, clientId: string | null, err = ''): void {
@@ -320,10 +342,10 @@ export class Hud {
     const renderLocalSlots = (team: 0 | 1) => {
       if (this.lobbyMode === 'training' || this.lobbyMode === '1v1') {
         if (team === 0) return `<div class="slot-row"><span>你 · 觉醒者 (P1)</span><span style="color:#38bdf8">本地</span></div>`;
-        return `<div class="slot-row"><span>${this.lobbyMode === 'training' ? '木桩靶子' : `人机 · ${diffName[this.lobbyBotDiff]}`}</span><button class="btn" data-lobby="diff">${this.lobbyMode === 'training' ? '靶子' : '切换难度'}</button></div>`;
+        return `<div class="slot-row"><span>${this.lobbyMode === 'training' ? '木桩靶子' : `人机 · ${diffName[this.lobbyBotDiff]}`}</span><span style="color:${this.lobbyMode === 'training' ? '#94a3b8' : '#fb7185'}">${this.lobbyMode === 'training' ? '靶子' : 'AI'}</span></div>`;
       }
       if (team === 0) {
-        return `<div class="slot-row"><span>你 · 觉醒者 (P1)</span><span style="color:#38bdf8">队长</span></div><div class="slot-row"><span>人机队友 · ${diffName[this.lobbyBotDiff]}</span><button class="btn" data-lobby="diff">切换难度</button></div>`;
+        return `<div class="slot-row"><span>你 · 觉醒者 (P1)</span><span style="color:#38bdf8">队长</span></div><div class="slot-row"><span>人机队友 · ${diffName[this.lobbyBotDiff]}</span><span style="color:#38bdf8">AI</span></div>`;
       }
       return `<div class="slot-row"><span>敌方A · ${diffName[this.lobbyBotDiff]}</span><span style="color:#fb7185">AI</span></div><div class="slot-row"><span>敌方B · ${diffName[this.lobbyBotDiff]}</span><span style="color:#fb7185">AI</span></div>`;
     };
@@ -337,14 +359,28 @@ export class Hud {
             s.kind === 'human'
               ? `<span style="color:#38bdf8">${s.clientId === this.onlineClientId ? '你' : '玩家'}</span>`
               : s.kind === 'bot'
-                ? `<button class="btn" data-slot-bot="${s.slotId}" ${isHost ? '' : 'disabled'}>移除人机</button>`
+                ? isHost
+                  ? `<span style="display:flex;gap:4px">
+                      <button class="btn" data-slot-bot-diff="${s.slotId}" data-cur-diff="${s.diff ?? 'normal'}" title="点击切换该人机难度">${diffName[s.diff ?? 'normal']}</button>
+                      <button class="btn" data-slot-bot="${s.slotId}">移除</button>
+                    </span>`
+                  : `<span style="color:#fde047">AI·${diffName[s.diff ?? 'normal']}</span>`
                 : isHost
-                  ? `<button class="btn" data-slot-addbot="${s.slotId}">+ 人机</button>`
+                  ? `<button class="btn" data-slot-addbot="${s.slotId}">+ ${diffName[this.lobbyBotDiff]}人机</button>`
                   : `<button class="btn" data-slot-move="${s.slotId}">换到此队</button>`;
           return `<div class="slot-row"><span>${s.name}</span>${badge}</div>`;
         })
         .join('');
     };
+
+    const diffSelectorHtml = `
+      <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+        <span style="font-size:12px;color:#94a3b8">${isOnline ? '新加人机难度:' : '人机难度:'}</span>
+        <button class="btn ${this.lobbyBotDiff === 'rookie' ? 'active' : ''}" data-pick-diff="rookie">新手（练习）</button>
+        <button class="btn ${this.lobbyBotDiff === 'normal' ? 'active' : ''}" data-pick-diff="normal">中等（分身级）</button>
+        <button class="btn ${this.lobbyBotDiff === 'hard' ? 'active' : ''}" data-pick-diff="hard">困难（满强度）</button>
+      </div>
+    `;
 
     this.lobbyOverlay.innerHTML = `
       <div class="lobby-card">
@@ -384,6 +420,7 @@ export class Hud {
         `
             : ''
         }
+        ${isOnline || this.lobbyMode !== 'training' ? diffSelectorHtml : ''}
         <div class="lobby-teams">
           <div class="team-box"><div class="team-box-head">A 队（蓝方）</div>${isOnline ? renderOnlineSlots(0) : renderLocalSlots(0)}</div>
           <div class="team-box red"><div class="team-box-head">B 队（红方）</div>${isOnline ? renderOnlineSlots(1) : renderLocalSlots(1)}</div>
@@ -440,10 +477,24 @@ export class Hud {
     this.lobbyOverlay.querySelector('#room-code')?.addEventListener('input', (ev) => {
       this.onlineRoomCode = (ev.target as HTMLInputElement).value.toUpperCase();
     });
-    this.lobbyOverlay.querySelector('[data-lobby="diff"]')?.addEventListener('click', () => {
-      const order: AiDifficulty[] = ['rookie', 'normal', 'hard'];
-      this.lobbyBotDiff = order[(order.indexOf(this.lobbyBotDiff) + 1) % order.length];
-      this.renderLobby();
+    this.lobbyOverlay.querySelectorAll('[data-pick-diff]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const d = el.getAttribute('data-pick-diff') as AiDifficulty | null;
+        if (d === 'rookie' || d === 'normal' || d === 'hard') {
+          this.lobbyBotDiff = d;
+          this.syncDifficultyBtn(d);
+          this.renderLobby();
+        }
+      });
+    });
+    this.lobbyOverlay.querySelectorAll('[data-slot-bot-diff]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const slotId = el.getAttribute('data-slot-bot-diff')!;
+        const cur = (el.getAttribute('data-cur-diff') as AiDifficulty) || 'normal';
+        const order: AiDifficulty[] = ['rookie', 'normal', 'hard'];
+        const next = order[(order.indexOf(cur) + 1) % order.length];
+        this.cb.onOnlineSetBot(slotId, true, next);
+      });
     });
     this.lobbyOverlay.querySelector('[data-lobby="local-start"]')?.addEventListener('click', () => {
       this.closeLobby();
@@ -499,7 +550,9 @@ export class Hud {
     cameraMode: 'locked' | 'free' = 'locked',
     roundStartTimer = 0,
     startHoldFrames = 0,
+    activeDevice: 'keyboard' | 'gamepad' = 'keyboard',
   ): void {
+    this.activeDevice = activeDevice;
     // Centered Wait... -> START! banner!
     if (!this.lobbyOpen && (roundStartTimer > 0 || startHoldFrames > 0)) {
       const isStart = roundStartTimer === 0 && startHoldFrames > 0;
@@ -534,12 +587,12 @@ export class Hud {
     this.mode1Btn.classList.toggle('active', mode === '1v1');
     this.mode2Btn.classList.toggle('active', mode === '2v2');
 
-    if (gamepadConnected) {
+    if (activeDevice === 'gamepad' && gamepadConnected) {
       this.gpPill.classList.add('ok');
-      this.gpPill.textContent = `已连接手柄: ${gamepadName.slice(0, 28)}`;
+      this.gpPill.textContent = `手柄模式 · ${gamepadName.slice(0, 26)}`;
     } else {
       this.gpPill.classList.remove('ok');
-      this.gpPill.textContent = '键盘测试: WASD / J(A) U(技1) I(技2) O(技3) / 空格(LT) / Tab(LB) / E(技4) / F(L3进化) / R(R3重选)';
+      this.gpPill.textContent = '键盘模式 · WASD 移动 | J 普攻 | U/K 远程 | I 弹反 | O/L 突进 | R 大招 | Q 变身 | F 重选 | 空格 闪避';
     }
 
     const player = fighters.find((f) => f.isPlayerControlled) ?? fighters[0];
@@ -613,14 +666,19 @@ export class Hud {
       const pills: string[] = [];
       if (player.comboCount > 1) pills.push(`<span class="pill" style="color:#fde047">${player.comboCount} 连击</span>`);
       if (player.counterWindow > 0) pills.push(`<span class="pill counter">反打强化激活 (${(player.counterWindow / 60).toFixed(1)}s)</span>`);
+      const isKb = this.activeDevice === 'keyboard';
+      const evoKey = isKb ? 'Q' : 'L3';
+      const resetKey = isKb ? 'F' : 'R3';
+      const ultKey = isKb ? 'R' : 'RT';
+      const dodgeKey = isKb ? '空格' : 'LT';
       if (player.evoRechooseReady && !player.evoTargetFamily) {
-        pills.push(`<span class="pill evo-ready">已回退 · 按 L3(F) 选职业(X火/Y雷/B水/A巫)</span>`);
+        pills.push(`<span class="pill evo-ready">已回退 · 按 ${evoKey} 选职业(${isKb ? 'U火/I雷/O水/J巫' : 'X火/Y雷/B水/A巫'})</span>`);
       } else if (player.evoRechooseReady && player.evoTargetFamily) {
         pills.push(`<span class="pill evo-ready">已选 ${nextFamily} · 打任意1套连招激活QTE</span>`);
       } else if (player.canTriggerEvo && !player.evoQte) {
-        pills.push(`<span class="pill evo-ready">按 L3(F) 进化 · R3(R) 回退重选</span>`);
+        pills.push(`<span class="pill evo-ready">按 ${evoKey} 进化 · ${resetKey} 回退重选</span>`);
       }
-      if (player.evoTier >= 1 && player.skill4Cooldown <= 0) pills.push(`<span class="pill counter">技4就绪 · 按 RT(E)</span>`);
+      if (player.evoTier >= 1 && player.skill4Cooldown <= 0) pills.push(`<span class="pill counter">大招就绪 · 按 ${ultKey}</span>`);
       if (player.paralysisStunFrames > 0) pills.push(`<span class="pill" style="color:#7dd3fc">麻痹僵直!</span>`);
       if ((player.dragonFormFrames ?? 0) > 0) pills.push(`<span class="pill counter">游龙形态 ${((player.dragonFormFrames ?? 0) / 60).toFixed(1)}s</span>`);
       if ((player.zeusDomainFrames ?? 0) > 0) pills.push(`<span class="pill counter">雷霆领域 ${((player.zeusDomainFrames ?? 0) / 60).toFixed(1)}s</span>`);
@@ -634,7 +692,7 @@ export class Hud {
         pills.push(`<span class="pill" style="color:#e879f9">傀儡 ${playerMinionCount}</span>`);
       }
       if (player.state === 'knockdown' && player.stateFrame >= player.wakeupReadyFrame) {
-        pills.push(`<span class="pill counter">可按 LT / 空格 起身!</span>`);
+        pills.push(`<span class="pill counter">可按 ${dodgeKey} 起身!</span>`);
       }
       if (player.lastActionTimer > 0 && player.lastActionLabel) {
         pills.push(`<span class="pill">${player.lastActionLabel}</span>`);
@@ -682,10 +740,11 @@ export class Hud {
         const onCd = cdFrames > 0;
         const pct = onCd ? Math.min(100, (cdFrames / maxSkillCd(key)) * 100) : 0;
         const cls = locked ? 'locked' : onCd ? 'on-cd' : 'ready';
+        const dispKey = isKb ? (KB_LABEL[key] ?? key) : key;
         return `
           <div class="skill-slot ${cls}" style="${shakeStyle(key)}">
             ${onCd ? `<div class="slot-cd-fill" style="height:${pct}%"></div>` : ''}
-            <div class="slot-key">${key}</div>
+            <div class="slot-key">${dispKey}</div>
             <div class="slot-name">${locked ? lockedText : label}</div>
             ${onCd ? `<div class="slot-cd">${(cdFrames / 60).toFixed(1)}s</div>` : ''}
           </div>
@@ -717,17 +776,28 @@ export class Hud {
       `;
 
       if (this.guideOpen) {
+        const formatRouteHint = (hint: string) =>
+          isKb
+            ? hint
+                .replace(/\bLT\b/g, '空格')
+                .replace(/\bRT\b/g, 'R')
+                .replace(/\bA\b/g, 'J')
+                .replace(/\bX\b/g, 'U')
+                .replace(/\bY\b/g, 'I')
+                .replace(/\bB\b/g, 'O')
+            : hint;
         const routesHtml = COMBO_ROUTES.filter((r) => !r.tier2Only || player.evoTier >= 2)
           .map(
             (r) =>
-              `<div class="guide-row"><span style="color:#${r.accentHex.toString(16).padStart(6, '0')}">${r.name}</span><span>${r.hint}</span></div>`,
+              `<div class="guide-row"><span style="color:#${r.accentHex.toString(16).padStart(6, '0')}">${r.name}</span><span>${formatRouteHint(r.hint)}</span></div>`,
           )
           .join('');
         this.routeDrawer.innerHTML = `
           <div style="color:#fde047;font-weight:800;margin-bottom:3px">无后摇连招套 (无视CD·结尾击飞)</div>
           ${routesHtml}
-          <div class="guide-row" style="margin-top:4px;color:#94a3b8"><span>进化 / 重选</span><span class="keycap">L3(F) / R3(R)</span></div>
-          <div class="guide-row" style="color:#94a3b8"><span>自由视角 / 重开</span><span class="keycap">↑(C) / ↓(退格)</span></div>
+          <div class="guide-row" style="margin-top:4px;color:#94a3b8"><span>变身 / 重选</span><span class="keycap">${isKb ? 'Q / F' : 'L3 / R3'}</span></div>
+          <div class="guide-row" style="color:#94a3b8"><span>锁敌 / 换目标</span><span class="keycap">${isKb ? 'G / E(Tab)' : '→ / LB'}</span></div>
+          <div class="guide-row" style="color:#94a3b8"><span>自由视角 / 重开</span><span class="keycap">${isKb ? 'C / 退格' : '↑ / ↓'}</span></div>
         `;
       }
       this.routeDrawer.style.display = this.guideOpen ? 'block' : 'none';

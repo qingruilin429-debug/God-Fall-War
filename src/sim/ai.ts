@@ -74,10 +74,19 @@ const AI_TUNING: Record<AiDifficulty, TierTuning> = {
 
 export class SimpleFightAI {
   private mem = new Map<string, AiMemory>();
+  private slotOverrides = new Map<string, AiDifficulty>();
   public difficulty: AiDifficulty = 'rookie';
 
   public setDifficulty(diff: AiDifficulty): void {
     this.difficulty = diff;
+  }
+
+  public setSlotDifficulty(slotId: string, diff: AiDifficulty): void {
+    this.slotOverrides.set(slotId, diff);
+  }
+
+  public clearSlotOverrides(): void {
+    this.slotOverrides.clear();
   }
 
   public reset(): void {
@@ -89,7 +98,7 @@ export class SimpleFightAI {
     if (f.state === 'ko') return inp;
 
     // Clones always operate at 'normal' (中等) tier regardless of match difficulty!
-    const tier: AiDifficulty = f.isClone ? 'normal' : this.difficulty;
+    const tier: AiDifficulty = f.isClone ? 'normal' : (this.slotOverrides.get(f.id) ?? this.difficulty);
     const cfg = AI_TUNING[tier];
 
     let m = this.mem.get(f.id);

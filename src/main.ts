@@ -65,7 +65,9 @@ const hud = new Hud(hudRoot, {
   onStartLocal: (mode, diff) => {
     inOnlineMatch = false;
     online.disconnect();
+    ai.clearSlotOverrides();
     ai.setDifficulty(diff);
+    hud.syncDifficultyBtn(diff);
     resetMatch(mode);
   },
   onCreateOnline: (url, mode, name) => {
@@ -132,6 +134,12 @@ online.onRoomUpdate = (state) => {
 online.onMatchStart = (payload) => {
   inOnlineMatch = true;
   remoteInputs.clear();
+  ai.clearSlotOverrides();
+  for (const s of payload.slots) {
+    if (s.kind === 'bot' && s.diff) {
+      ai.setSlotDifficulty(s.slotId, s.diff);
+    }
+  }
   const mine = payload.slots.find((s) => s.clientId === online.clientId);
   myOnlineSlotId = mine?.slotId ?? 'p1';
   hud.closeLobby();
@@ -224,6 +232,7 @@ function frame(now: number): void {
     scene3d.cameraMode,
     engine.roundStartTimer,
     engine.startHoldFrames,
+    input.activeDevice,
   );
 
   requestAnimationFrame(frame);
