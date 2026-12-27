@@ -310,20 +310,32 @@ export class Hud {
     const hpPct = Math.max(0, Math.min(100, (f.hp / f.maxHp) * 100));
     const shPct = Math.max(0, Math.min(100, (f.shieldHp / f.maxHp) * 100));
     const resPct = Math.max(0, Math.min(100, f.resonance));
-    const hpColor = f.team === 0 ? 'linear-gradient(90deg,#0ea5e9,#38bdf8)' : 'linear-gradient(90deg,#e11d48,#fb7185)';
+    const isLowHp = f.hp > 0 && f.hp <= 300;
+    const beat = isLowHp ? 0.5 + 0.5 * Math.sin(performance.now() * 0.011) : 0;
+    const cardLowStyle = isLowHp
+      ? `border-color:rgba(255,${Math.round(46 + beat * 30)},${Math.round(85 + beat * 20)},${(0.65 + beat * 0.35).toFixed(2)});box-shadow:0 0 ${(6 + beat * 14).toFixed(1)}px rgba(255,46,85,${(0.28 + beat * 0.52).toFixed(2)}), inset 0 0 ${(6 + beat * 12).toFixed(1)}px rgba(255,46,85,${(0.18 + beat * 0.32).toFixed(2)})`
+      : '';
+    const barLowStyle = isLowHp
+      ? `box-shadow:0 0 ${(5 + beat * 10).toFixed(1)}px rgba(255,46,85,${(0.4 + beat * 0.5).toFixed(2)});filter:brightness(${(1 + beat * 0.42).toFixed(2)})`
+      : '';
+    const hpColor = isLowHp
+      ? 'linear-gradient(90deg,#dc2626,#ff2e55,#fb7185)'
+      : f.team === 0
+        ? 'linear-gradient(90deg,#0ea5e9,#38bdf8)'
+        : 'linear-gradient(90deg,#e11d48,#fb7185)';
 
     const dots = Array.from({ length: EVO_SEGMENTS_REQUIRED })
       .map((_, i) => `<span class="seg-dot ${i < f.evoSegmentsDone ? 'done' : ''}"></span>`)
       .join('');
 
     return `
-      <div class="fighter-card ${isFocused ? 'focused' : ''}">
+      <div class="fighter-card ${isFocused ? 'focused' : ''} ${isLowHp ? 'low-hp' : ''}" style="${cardLowStyle}">
         <div class="card-head">
           <strong>${f.name}</strong>
           <span class="form-badge" style="color:${form.cssColor}">${form.name}${form.tier > 0 ? ` · ${form.tier}阶` : ''}</span>
-          <span>${f.hp}/${f.maxHp}</span>
+          <span style="${isLowHp ? 'color:#ff4d6d;font-weight:900' : ''}">${f.hp}/${f.maxHp}</span>
         </div>
-        <div class="bar-wrap">
+        <div class="bar-wrap ${isLowHp ? 'low-hp' : ''}" style="${barLowStyle}">
           <div class="hp-fill" style="width:${hpPct}%;background:${hpColor}"></div>
           ${shPct > 0 ? `<div class="shield-fill" style="width:${shPct}%"></div>` : ''}
         </div>
@@ -905,8 +917,11 @@ export class Hud {
               `<div class="guide-row"><span style="color:#${r.accentHex.toString(16).padStart(6, '0')}">${r.name}</span><span>${formatRouteHint(r.hint)}</span></div>`,
           )
           .join('');
+        const counterHighlight = player.counterWindow > 0 ? 'background:rgba(250,204,21,0.22);border:1px solid #fde047;border-radius:4px;padding:2px 4px;margin-bottom:4px' : 'margin-bottom:4px';
+        const counterHint = isKb ? 'J → O → U (1.55×伤·强击飞·零CD)' : 'A → B → X (1.55×伤·强击飞·零CD)';
         this.routeDrawer.innerHTML = `
           <div style="color:#fde047;font-weight:800;margin-bottom:3px">无后摇连招套 (无视CD·结尾击飞)</div>
+          <div class="guide-row" style="${counterHighlight}"><span style="color:#fde047">⚡ 完美闪避反击套</span><span>${counterHint}</span></div>
           ${routesHtml}
           <div class="guide-row" style="margin-top:4px;color:#94a3b8"><span>变身 / 重选</span><span class="keycap">${isKb ? 'Q / F' : 'L3 / R3'}</span></div>
           <div class="guide-row" style="color:#94a3b8"><span>锁敌 / 换目标</span><span class="keycap">${isKb ? 'G / E(Tab)' : '→ / LB'}</span></div>

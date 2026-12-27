@@ -2418,13 +2418,13 @@ export class Scene3D {
       basePos.z += fz * forwardBias;
     }
 
-    // SINGLE clean razor sword-light crescent (compact, sharp, zero clutter!)
+    // Dual-layer stylish sword-light crescent (element outer arc + razor-bright white inner edge!) + swing spark spray
     const singleMat = new THREE.MeshBasicMaterial({
       map: tex,
       color: outerColor,
       side: THREE.DoubleSide,
       transparent: true,
-      opacity: 0.92,
+      opacity: 0.94,
       blending: THREE.AdditiveBlending,
       depthWrite: false,
     });
@@ -2437,13 +2437,40 @@ export class Scene3D {
     this.slashes.push({
       mesh: single,
       life: 0,
-      maxLife: lifeBase * 0.86,
+      maxLife: lifeBase * 0.9,
       spinSpeed: spinDir * spinSpeed,
       fighterId: f.id,
       yaw: f.yaw,
       forwardBias,
       heightBias,
     });
+
+    const coreMat = new THREE.MeshBasicMaterial({
+      map: tex,
+      color: coreColor,
+      side: THREE.DoubleSide,
+      transparent: true,
+      opacity: 0.98,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const core = new THREE.Mesh(this.slashGeo, coreMat);
+    core.rotation.order = 'YXZ';
+    core.position.copy(basePos);
+    core.rotation.set(rotX, rotY, rotZ + spinDir * 0.08);
+    core.scale.set(finalScale * widthStretch * 0.82, finalScale * heightStretch * 0.72, 1);
+    this.scene.add(core);
+    this.slashes.push({
+      mesh: core,
+      life: 0,
+      maxLife: lifeBase * 0.56,
+      spinSpeed: spinDir * spinSpeed * 1.15,
+      fighterId: f.id,
+      yaw: f.yaw,
+      forwardBias,
+      heightBias,
+    });
+    this.spawnArmorSparks(basePos.x, basePos.y, basePos.z, coreColor, tier >= 2 ? 12 : tier >= 1 ? 8 : 5, 0.78 + tier * 0.2);
     void coreColor;
     void tier;
     void routeId;
@@ -4051,6 +4078,9 @@ export class Scene3D {
       (b.line.material as THREE.LineBasicMaterial).opacity = 1 - b.life / b.maxLife;
     }
 
+    // Determine local player's team so ALL enemy skills display a clear warning YELLOW outer ring!
+    const playerTeam = fighters.find((f) => f.isPlayerControlled)?.team ?? 0;
+
     // Distinct sculpted 3D energy-weapon projectiles (NO generic small balls!) for all 8 evolved roles + mortal
     const activeProjIds = new Set(projectiles.map((p) => p.id));
     for (const [id, g] of this.projMeshes.entries()) {
@@ -4338,6 +4368,22 @@ export class Scene3D {
           fins.position.z = -p.radius * 0.55;
           g.add(dart, fins);
         }
+        // Enemy-team warning YELLOW outer halo ring for instant ally/enemy skill readability!
+        if (p.team !== playerTeam) {
+          const warnRing = new THREE.Mesh(
+            new THREE.TorusGeometry(Math.max(0.62, p.radius * 1.18), 0.065, 8, 28),
+            new THREE.MeshBasicMaterial({
+              color: 0xfacc15,
+              transparent: true,
+              opacity: 0.92,
+              blending: THREE.AdditiveBlending,
+              depthWrite: false,
+            }),
+          );
+          warnRing.rotation.x = Math.PI / 2;
+          warnRing.name = 'enemyWarnRing';
+          g.add(warnRing);
+        }
         this.scene.add(g);
         this.projMeshes.set(p.id, g);
       }
@@ -4424,13 +4470,17 @@ export class Scene3D {
       hv.runeMat.color.setHex(Math.sin(this.clock * 24 + h.id) > 0.3 ? 0xe0f2fe : 0x38bdf8);
 
       hv.outerRing.scale.setScalar(0.96 + Math.sin(this.clock * 12 + h.id) * 0.04);
-      hv.outerRingMat.opacity = 0.78 * fade;
+      const isEnemyHazard = h.team !== playerTeam;
+      hv.outerRingMat.opacity = isEnemyHazard ? 0.95 * fade : 0.78 * fade;
+      if (isEnemyHazard) {
+        hv.outerRingMat.color.setHex(0xfacc15);
+      }
 
       // NO solid cylinder/dome shell for Thunder domain — pure electric ground rune + falling vertical lightning!
       hv.dome.visible = false;
       if (h.kind === 'fire_trail' || h.kind === 'lava_fissure') {
         hv.runeMat.color.setHex(h.kind === 'lava_fissure' ? 0xef4444 : 0xf97316);
-        hv.outerRingMat.color.setHex(0xfb923c);
+        hv.outerRingMat.color.setHex(isEnemyHazard ? 0xfacc15 : 0xfb923c);
         if (h.kind === 'lava_fissure') {
           hv.boltTimer -= dt;
           if (hv.boltTimer <= 0 && fade > 0.15) {

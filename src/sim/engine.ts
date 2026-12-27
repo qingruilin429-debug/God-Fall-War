@@ -1407,13 +1407,14 @@ export class GameEngine {
     const speedMult = form.attackSpeedMult;
     const isNormalMove = skillId === 'A1' || skillId === 'A2' || skillId === 'A3';
     const isThunderChargeMove =
+      !inComboChain &&
       form.family === 'thunder' &&
       (skillId === 'S1_RANGED' || skillId === 'C1_RANGED' || skillId === 'S3_DASH' || skillId === 'C3_DASH');
-    // Fast snappy Water vs weighty Fire/Thunder; Thunder X/B use exact 1.5s (90f) charge window!
+    // Fast snappy Water vs weighty Fire/Thunder; inside combo routes, skills launch near-instantly (6f) to hold hitstun!
     const startup = isThunderChargeMove
       ? 90
       : inComboChain && !isNormalMove
-        ? 8
+        ? 6
         : Math.max(isNormalMove ? 4 : 10, Math.round(def.startup / speedMult));
     const active = Math.max(isNormalMove ? 9 : 13, Math.round(def.active / speedMult));
 
@@ -1441,8 +1442,8 @@ export class GameEngine {
       });
     }
 
-    // Activate parry counter stance during Skill 2 (Y) windup so reacting to enemy A works reliably!
-    if (skillId === 'S2_PARRY' || skillId === 'C2_PARRY') {
+    // Inside a combo route, Y (S2_PARRY) becomes an OFFENSIVE lunging bash strike (NO passive parry stance)!
+    if (!inComboChain && (skillId === 'S2_PARRY' || skillId === 'C2_PARRY')) {
       f.parryFrames = PARRY_STANCE_FRAMES;
     } else {
       f.parryFrames = 0;
@@ -1467,17 +1468,17 @@ export class GameEngine {
       f.yaw = Math.atan2(target.x - f.x, target.z - f.z);
     }
 
-    // Red-flash warnings & Thunder 1.5s uninterruptible charge window!
-    if ((skillId === 'S3_DASH' || skillId === 'C3_DASH') && form.family === 'thunder') {
+    // Red-flash warnings & Thunder 1.5s uninterruptible charge window (skipped inside combo chains for zero-drop flow!)
+    if (!inComboChain && (skillId === 'S3_DASH' || skillId === 'C3_DASH') && form.family === 'thunder') {
       f.thunderCharge = { skill: 'B', frame: 0, maxFrames: 90 };
       f.redFlashFrames = 90;
       f.vy = 11.2;
       f.pendingJumpStrike = { timer: 90, targetId: f.targetId };
       this.emit({ kind: 'red_flash', x: f.x, y: f.y + 1.9, z: f.z, colorHex: 0xef4444, fighterId: f.id, text: '蓄力1.5s! 天雷跃击 (闪避返CD)' });
-    } else if ((skillId === 'S1_RANGED' || skillId === 'C1_RANGED') && form.family === 'water') {
+    } else if (!inComboChain && (skillId === 'S1_RANGED' || skillId === 'C1_RANGED') && form.family === 'water') {
       f.redFlashFrames = 60;
       this.emit({ kind: 'red_flash', x: f.x, y: f.y + 1.7, z: f.z, colorHex: 0xef4444, fighterId: f.id, text: '红光! 仅可闪避' });
-    } else if ((skillId === 'S1_RANGED' || skillId === 'C1_RANGED') && form.family === 'thunder') {
+    } else if (!inComboChain && (skillId === 'S1_RANGED' || skillId === 'C1_RANGED') && form.family === 'thunder') {
       f.thunderCharge = { skill: 'X', frame: 0, maxFrames: 90 };
       this.setLabel(f, '雷掌蓄力 1.5s (霸体 · 闪避返CD)');
     }
@@ -1549,8 +1550,8 @@ export class GameEngine {
     // Apply directional lunge tweaks:
     // B-Dash (S3_DASH / C3_DASH) ALWAYS rushes straight toward the locked opponent's face (except Witch orb cast & Thunder leap)!
     let lunge = def.lungeSpeed;
-    if (inComboChain && skillId === 'S1_RANGED') lunge = 2.0;
-    else if (inComboChain && skillId === 'S2_PARRY') lunge = 6.5;
+    if (inComboChain && skillId === 'S1_RANGED') lunge = 4.5;
+    else if (inComboChain && skillId === 'S2_PARRY') lunge = 14.5;
 
     const isDashCast = skillId === 'S3_DASH' || skillId === 'C3_DASH';
     if (isDashCast && (form.family === 'witch' || form.family === 'thunder')) {
@@ -1808,14 +1809,47 @@ export class GameEngine {
       return;
     }
 
+    // Inside a combo route, BOTH Y (S2_PARRY) and X (S1_RANGED) land an instant stun-extending shock hit so combos never drop!
+    if (
+      f.inComboChain &&
+      f.stateFrame === startup &&
+      (f.activeSkill === 'S2_PARRY' || f.activeSkill === 'C2_PARRY' || f.activeSkill === 'S1_RANGED' || f.activeSkill === 'C1_RANGED')
+    ) {
+      const fx = Math.sin(f.yaw);
+      const fz = Math.cos(f.yaw);
+      const reach = f.activeSkill === 'S1_RANGED' || f.activeSkill === 'C1_RANGED' ? 4.8 : 3.6;
+      for (const victim of this.fighters) {
+        if (victim.team === f.team || victim.state === 'ko' || victim.invulnFrames > 0) continue;
+        if (f.attackHitIds.includes(victim.id)) continue;
+        const d = Math.hypot(victim.x - f.x, victim.z - f.z);
+        if (d <= reach) {
+          f.attackHitIds.push(victim.id);
+          this.applyHit(f, victim, def, fx, fz, { x: victim.x, y: victim.y + 1.3, z: victim.z });
+          this.emit({
+            kind: 'hit',
+            x: victim.x,
+            y: victim.y + 1.35,
+            z: victim.z,
+            colorHex: f.activeSkill === 'S2_PARRY' || f.activeSkill === 'C2_PARRY' ? 0xfde047 : form.accentHex,
+            fighterId: f.id,
+            targetId: victim.id,
+            text: f.activeSkill === 'S2_PARRY' || f.activeSkill === 'C2_PARRY' ? '破甲震击!' : '瞬裂连!',
+            scale: 1.4,
+          });
+        }
+      }
+    }
+
     const cancelReadyFrame =
       f.activeSkill === 'A1'
-        ? startup + Math.floor(active * 0.65)
+        ? startup + Math.floor(active * 0.52)
         : f.activeSkill === 'A2'
-          ? startup + Math.floor(active * 0.78)
+          ? startup + Math.floor(active * 0.62)
           : isNormal
-            ? startup + Math.floor(active * 0.85)
-            : startup + Math.floor(active * 0.5);
+            ? startup + Math.floor(active * 0.72)
+            : f.inComboChain
+              ? startup + Math.floor(active * 0.4)
+              : startup + Math.floor(active * 0.5);
     if (
       ((hitConfirmed && (!isNormal || f.stateFrame >= cancelReadyFrame)) || projLaunched || f.stateFrame >= cancelReadyFrame) &&
       f.lastMoveWasOnRoute &&
@@ -2455,11 +2489,13 @@ export class GameEngine {
       (attacker.dragonFormFrames ?? 0) > 0 &&
       aForm.family === 'water' &&
       (def.id === 'A1' || def.id === 'A2' || def.id === 'A3');
+    const isPerfectCounter = attacker.counterWindow > 0;
     const damage = Math.round(
       def.damage *
         aForm.damageMult *
         (attacker.lastMoveWasOnRoute ? 1.0 : 0.85) *
-        (isWaterDragonNormal ? 3.0 : 1.0),
+        (isWaterDragonNormal ? 3.0 : 1.0) *
+        (isPerfectCounter ? 1.55 : 1.0),
     );
     // Shield absorbs damage first (from 2v2 same-deity bond)
     let remaining = damage;
@@ -2700,15 +2736,21 @@ export class GameEngine {
       const isA1 = def.id === 'A1';
       const isA2Hit = def.id === 'A2';
       const isA3Hit = def.id === 'A3';
-      victim.stateDuration = isWaterBlinkHit
+      const isComboKeepStun =
+        attacker.inComboChain &&
+        (def.id === 'S2_PARRY' || def.id === 'C2_PARRY' || def.id === 'S1_RANGED' || def.id === 'C1_RANGED');
+      const baseStun = isWaterBlinkHit
         ? 52
-        : isA3Hit
-          ? Math.max(52, remainingAttack + 30)
-          : isA2Hit
-            ? Math.max(48, remainingAttack + 38) // Holds victim reliably through A3's slow 18-20f leap startup!
-            : isA1
-              ? Math.max(30, remainingAttack + 20)
-              : Math.max(remainingAttack + 24, Math.min(54, Math.round(def.hitstun * 0.65)));
+        : isComboKeepStun
+          ? Math.max(62, remainingAttack + 44) // Holds enemy reliably locked throughout combo route!
+          : isA3Hit
+            ? Math.max(52, remainingAttack + 30)
+            : isA2Hit
+              ? Math.max(48, remainingAttack + 38) // Holds victim reliably through A3's slow 18-20f leap startup!
+              : isA1
+                ? Math.max(30, remainingAttack + 20)
+                : Math.max(remainingAttack + 24, Math.min(54, Math.round(def.hitstun * 0.65)));
+      victim.stateDuration = attacker.counterWindow > 0 ? baseStun + 18 : baseStun;
       const reactKind: HitReactKind =
         def.id === 'A3'
           ? 'stagger_back'
