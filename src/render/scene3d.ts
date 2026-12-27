@@ -2105,11 +2105,16 @@ export class Scene3D {
       if (ev.kind === 'hit' || ev.kind === 'launch' || ev.kind === 'perfect_dodge' || ev.kind === 'ko') {
         // Crisp localized metallic impact sparks RIGHT at the exact blade-on-armor contact point!
         const s = ev.scale ?? 1;
+        const isPerfectDodge = ev.kind === 'perfect_dodge';
         const isAwakenedHit = s >= 1.3 || ev.kind === 'launch' || ev.kind === 'ko';
-        const sparkColor = ev.kind === 'perfect_dodge' ? ev.colorHex : isAwakenedHit ? ev.colorHex : 0xfef08a;
-        const sparkCount = ev.kind === 'ko' ? 42 : ev.kind === 'launch' ? 30 : isAwakenedHit ? 22 : 14;
+        const sparkColor = isPerfectDodge ? 0xfde047 : isAwakenedHit ? ev.colorHex : 0xfef08a;
+        const sparkCount = ev.kind === 'ko' ? 42 : ev.kind === 'launch' ? 30 : isPerfectDodge ? 26 : isAwakenedHit ? 22 : 14;
         this.spawnArmorSparks(ev.x, ev.y, ev.z, sparkColor, sparkCount, s);
-        if (isAwakenedHit && ev.kind !== 'perfect_dodge') {
+        if (isPerfectDodge) {
+          this.spawnCrossFlash(ev.x, ev.y + 0.1, ev.z, 0xfde047, 2.2);
+          this.spawnShockShell(ev.x, ev.y + 0.1, ev.z, 0xfde047, 3.0, 0.2);
+          this.postfx.pulseBloom(0.75);
+        } else if (isAwakenedHit) {
           this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, Math.min(2.8, 1.2 + s * 0.55));
           this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, Math.min(4.4, 1.65 + s * 0.9), 0.19);
           this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, ev.kind === 'ko' ? 28 : ev.kind === 'launch' ? 18 : 10, Math.min(2.0, s * 0.85));
@@ -3048,6 +3053,48 @@ export class Scene3D {
             1,
             rt === 'omega' ? 0.92 : 0.74,
           );
+        }
+      }
+
+      // Golden trailing afterimage ribbons right behind the mech after Perfect Dodge (counterWindow > 0)!
+      if (f.counterWindow > 0) {
+        const isDodging = f.state === 'dodge';
+        const count = isDodging ? 3 : 1;
+        for (let k = 0; k < count; k++) {
+          if (this.particles.length >= 240) break;
+          const mat = new THREE.MeshBasicMaterial({
+            color: k === 0 ? 0xfde047 : 0xfffbeb,
+            transparent: true,
+            opacity: isDodging ? 0.92 : 0.72,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const streak = new THREE.Mesh(this.particleGeo, mat);
+          const ox = (Math.random() - 0.5) * 0.65;
+          const oy = 0.45 + Math.random() * 1.3;
+          const oz = (Math.random() - 0.5) * 0.65;
+          const vx = -f.vx * 0.35 + (Math.random() - 0.5) * 0.8;
+          const vz = -f.vz * 0.35 + (Math.random() - 0.5) * 0.8;
+          streak.position.set(f.x + ox, f.y + oy, f.z + oz);
+          streak.scale.set(isDodging ? 0.34 : 0.2, isDodging ? 0.34 : 0.2, isDodging ? 4.2 : 2.6);
+          if (vx * vx + vz * vz > 0.04) {
+            streak.lookAt(streak.position.x + vx, streak.position.y, streak.position.z + vz);
+          }
+          this.scene.add(streak);
+          this.particles.push({
+            mesh: streak,
+            vx,
+            vy: 0.4 + Math.random() * 0.6,
+            vz,
+            gravity: 1.5,
+            life: 0,
+            maxLife: isDodging ? 0.34 : 0.22,
+          });
+        }
+        if (isDodging) {
+          this.flashLight.color.setHex(0xfde047);
+          this.flashLight.position.set(f.x, f.y + 1.3, f.z);
+          this.flashLightIntensity = Math.max(this.flashLightIntensity, 7.5);
         }
       }
 

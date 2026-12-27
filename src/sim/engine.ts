@@ -3196,7 +3196,7 @@ export class GameEngine {
 
   private openEscapeSegment(f: FighterState, isDomainTrap = false): void {
     const pool: FaceButton[] = ['A', 'X', 'Y', 'B'];
-    const len = isDomainTrap ? 6 : 3;
+    const len = isDomainTrap ? 6 : 2;
     const buttons: (FaceButton | 'LT')[] = [];
     for (let i = 0; i < len; i++) {
       let pick: FaceButton | 'LT' = pool[Math.floor(this.rand() * pool.length)];
@@ -3220,8 +3220,8 @@ export class GameEngine {
       label: isDomainTrap
         ? '雷域束缚! 按 6 键脱身 (错键不重置)'
         : isFire
-          ? '爆炎反震 QTE (3键 · 错键不重置)'
-          : '脱离 QTE (3键 · 错键不重置)',
+          ? '爆炎反震 QTE (2键 · 错键不重置)'
+          : '脱离 QTE (2键 · 错键不重置)',
     };
   }
 

@@ -10,7 +10,7 @@ export const KNOCKDOWN_WAKEUP_DELAY_FRAMES = 12;
 export const KNOCKDOWN_AUTO_WAKEUP_FRAMES = 36;
 
 /** Delay before hitstun escape QTE appears (1.0s @ 60Hz) and total 3-segment window (9.0s). */
-export const HITSTUN_ESCAPE_DELAY_FRAMES = 60;
+export const HITSTUN_ESCAPE_DELAY_FRAMES = 36; // 0.6s @ 60Hz
 export const HITSTUN_ESCAPE_WINDOW_FRAMES = 540;
 export const HITSTUN_ESCAPE_SEGMENTS = 1;
 export const HITSTUN_ESCAPE_COOLDOWN_FRAMES = 360;
@@ -28,7 +28,7 @@ export const WITCH_CLONE_COOLDOWN_FRAMES = 1200; // 20.0s @ 60Hz
 
 /** Water passive behind-enemy blink QTE window & cooldown. */
 export const WATER_STEP_QTE_FRAMES = 150;
-export const WATER_STEP_COOLDOWN_FRAMES = 240;
+export const WATER_STEP_COOLDOWN_FRAMES = 420; // 7.0s @ 60Hz
 
 /** Perfect dodge counter window (1.8s so players can comfortably dial a 3-button counter skill). */
 export const COUNTER_WINDOW_FRAMES = 108;
