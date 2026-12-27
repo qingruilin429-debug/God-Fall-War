@@ -609,6 +609,10 @@ export class GameEngine {
     if (f.bondCooldown > 0) f.bondCooldown--;
     if (f.lastActionTimer > 0) f.lastActionTimer--;
     if ((f.redFlashFrames ?? 0) > 0) f.redFlashFrames!--;
+    if (f.thunderCharge) {
+      f.thunderCharge.frame = Math.min(f.thunderCharge.maxFrames, f.thunderCharge.frame + 1);
+      if (f.state !== 'attack') f.thunderCharge = null;
+    }
     if ((f.dragonFormFrames ?? 0) > 0) f.dragonFormFrames!--;
     if ((f.zeusDomainFrames ?? 0) > 0) {
       f.zeusDomainFrames!--;
@@ -644,6 +648,7 @@ export class GameEngine {
       if (f.pendingJumpStrike.timer <= 0) {
         const tgt = this.getFighter(f.pendingJumpStrike.targetId) ?? this.getLivingEnemies(f)[0];
         f.pendingJumpStrike = null;
+        f.thunderCharge = null;
         if (tgt && tgt.state !== 'ko') {
           const tx = tgt.x - Math.sin(tgt.yaw) * 1.4;
           const tz = tgt.z - Math.cos(tgt.yaw) * 1.4;
@@ -1392,9 +1397,16 @@ export class GameEngine {
 
     const speedMult = form.attackSpeedMult;
     const isNormalMove = skillId === 'A1' || skillId === 'A2' || skillId === 'A3';
-    // Fast A1/A2 (20f/19f), slow heavy A3 (44f) -> expressive fast-fast-HEAVY rhythm!
-    const startup = inComboChain && !isNormalMove ? 8 : Math.max(isNormalMove ? 6 : 10, Math.round(def.startup / speedMult));
-    const active = Math.max(isNormalMove ? 12 : 13, Math.round(def.active / speedMult));
+    const isThunderChargeMove =
+      form.family === 'thunder' &&
+      (skillId === 'S1_RANGED' || skillId === 'C1_RANGED' || skillId === 'S3_DASH' || skillId === 'C3_DASH');
+    // Fast snappy Water vs weighty Fire/Thunder; Thunder X/B use exact 1.5s (90f) charge window!
+    const startup = isThunderChargeMove
+      ? 90
+      : inComboChain && !isNormalMove
+        ? 8
+        : Math.max(isNormalMove ? 4 : 10, Math.round(def.startup / speedMult));
+    const active = Math.max(isNormalMove ? 9 : 13, Math.round(def.active / speedMult));
 
     f.state = 'attack';
     f.stateFrame = 0;
@@ -1446,17 +1458,19 @@ export class GameEngine {
       f.yaw = Math.atan2(target.x - f.x, target.z - f.z);
     }
 
-    // Red-flash warnings for high-priority unblockable/dodge-only moves!
+    // Red-flash warnings & Thunder 1.5s uninterruptible charge window!
     if ((skillId === 'S3_DASH' || skillId === 'C3_DASH') && form.family === 'thunder') {
-      f.redFlashFrames = 60;
-      f.vy = 10.5;
-      f.pendingJumpStrike = { timer: 60, targetId: f.targetId };
-      this.emit({ kind: 'red_flash', x: f.x, y: f.y + 1.9, z: f.z, colorHex: 0xef4444, fighterId: f.id, text: '红光! 天雷跃击' });
+      f.thunderCharge = { skill: 'B', frame: 0, maxFrames: 90 };
+      f.redFlashFrames = 90;
+      f.vy = 11.2;
+      f.pendingJumpStrike = { timer: 90, targetId: f.targetId };
+      this.emit({ kind: 'red_flash', x: f.x, y: f.y + 1.9, z: f.z, colorHex: 0xef4444, fighterId: f.id, text: '蓄力1.5s! 天雷跃击 (闪避返CD)' });
     } else if ((skillId === 'S1_RANGED' || skillId === 'C1_RANGED') && form.family === 'water') {
       f.redFlashFrames = 60;
       this.emit({ kind: 'red_flash', x: f.x, y: f.y + 1.7, z: f.z, colorHex: 0xef4444, fighterId: f.id, text: '红光! 仅可闪避' });
     } else if ((skillId === 'S1_RANGED' || skillId === 'C1_RANGED') && form.family === 'thunder') {
-      this.setLabel(f, '雷掌蓄力 0.9s (可横移躲避)');
+      f.thunderCharge = { skill: 'X', frame: 0, maxFrames: 90 };
+      this.setLabel(f, '雷掌蓄力 1.5s (霸体 · 闪避返CD)');
     }
 
     // Water T2 Dragon Form: EVERY attack shoots a 3-body-length water dragon wave!
@@ -1594,6 +1608,10 @@ export class GameEngine {
 
     // Ranged projectile / summon clone skills trigger at the start of active frames!
     if ((f.activeSkill === 'S1_RANGED' || f.activeSkill === 'C1_RANGED') && f.stateFrame === startup) {
+      if (f.thunderCharge?.skill === 'X') {
+        f.thunderCharge = null;
+        this.emit({ kind: 'thunder_hazard', x: f.x, y: f.y + 1.3, z: f.z, colorHex: 0x7dd3fc, fighterId: f.id, text: '雷掌释放!', scale: 1.7 });
+      }
       if (def.rangedBehavior === 'summon') {
         const fx = Math.sin(f.yaw);
         const fz = Math.cos(f.yaw);
@@ -1747,10 +1765,30 @@ export class GameEngine {
     const hitConfirmed = f.attackHitIds.length > 0;
     const projLaunched =
       (f.activeSkill === 'S1_RANGED' || f.activeSkill === 'C1_RANGED') && f.stateFrame >= startup + 1;
+    // Thunder 1.5s charge: dodge-cancel ANY time to abort & refund 60% of that skill's cooldown!
+    if (f.thunderCharge && inp.pressLT && f.dodgeCooldown <= 0) {
+      const chSkill = f.thunderCharge.skill;
+      if (chSkill === 'X') {
+        f.skill1Cooldown = Math.round(f.skill1Cooldown * 0.4);
+      } else {
+        f.skill3Cooldown = Math.round(f.skill3Cooldown * 0.4);
+      }
+      f.thunderCharge = null;
+      f.pendingJumpStrike = null;
+      f.redFlashFrames = 0;
+      f.activeSkill = null;
+      f.pendingAutoFinisher = null;
+      f.inComboChain = false;
+      this.emit({ kind: 'escape_success', x: f.x, y: f.y + 1.5, z: f.z, colorHex: 0x38bdf8, fighterId: f.id, text: '蓄力取消·返还60%CD', scale: 1.15 });
+      this.startDodge(f, inp, fwdX, fwdZ, rightX, rightZ, false);
+      return;
+    }
+
     // Dodge (LT) can cancel ANY attack's follow-through / late active / recovery!
     // Canceling right out of normal A1/A2/A3 performs a MINI BACK-HOP (2 A-lengths, NO CD)!
     const canDodgeCancel =
       inp.pressLT &&
+      !f.thunderCharge &&
       (isNormal || f.dodgeCooldown <= 0) &&
       (hitConfirmed || projLaunched || f.stateFrame >= startup + Math.floor(active * 0.4));
     if (canDodgeCancel) {
@@ -2434,14 +2472,24 @@ export class GameEngine {
 
     // Hitstop & screen shake + brake attacker's forward lunge on hit so blade connects cleanly without overlapping!
     const isHeavy = def.isFinisher || def.isCounter || def.launches || def.id === 'A3';
-    this.hitstopFrames = def.isFinisher ? 7 : isHeavy ? 5 : 4;
-    this.shake = Math.max(this.shake, def.isFinisher ? 0.34 : isHeavy ? 0.24 : 0.16);
+    const isUltHit = def.id.startsWith('S4_');
+    const tierBoost = aForm.tier === 2 ? 2 : aForm.tier === 1 ? 1 : 0;
+    this.hitstopFrames = isUltHit ? 9 : def.isFinisher ? 7 + tierBoost : isHeavy ? 5 + tierBoost : 3 + Math.min(1, tierBoost);
+    this.shake = Math.max(
+      this.shake,
+      isUltHit ? 0.56 : def.isFinisher ? 0.36 + tierBoost * 0.08 : isHeavy ? 0.25 + tierBoost * 0.07 : 0.16 + tierBoost * 0.06,
+    );
     attacker.vx *= 0.25;
     attacker.vz *= 0.25;
 
     const hx = hitPoint?.x ?? victim.x - fx * 0.32;
     const hy = hitPoint?.y ?? victim.y + 1.28;
     const hz = hitPoint?.z ?? victim.z - fz * 0.32;
+    const hitScale = isUltHit
+      ? 2.6
+      : isHeavy
+        ? 1.45 + tierBoost * 0.42
+        : 1.0 + tierBoost * 0.35;
     this.emit({
       kind: def.launches ? 'launch' : 'hit',
       x: hx,
@@ -2451,7 +2499,7 @@ export class GameEngine {
       fighterId: attacker.id,
       targetId: victim.id,
       text: `${damage}`,
-      scale: isHeavy ? 1.35 : 1.0,
+      scale: hitScale,
     });
 
     if (victim.hp <= 0) {
@@ -2476,21 +2524,30 @@ export class GameEngine {
       return;
     }
 
-    // Launch / Air Juggle / Super Armor / Standard Hitstun:
-    // Finishers & S4 ultimates have Super Armor (霸体) and ignore light stagger!
+    // Finishers, S4 ultimates, AND Thunder X/B 1.5s charge have Super Armor (霸体)!
+    // Thunder charge can ONLY be broken by an ultimate (S4_*).
+    const isUltBreak = def.id.startsWith('S4_');
+    const victimChargingThunder = Boolean(victim.thunderCharge);
     const victimActiveDef = victim.activeSkill ? resolveSkillDef(victim.activeSkill, victim.form) : null;
-    const victimHasArmor = victim.state === 'attack' && Boolean(victimActiveDef?.isFinisher) && !def.isFinisher;
+    const victimHasArmor =
+      (victimChargingThunder && !isUltBreak) ||
+      (victim.state === 'attack' && Boolean(victimActiveDef?.isFinisher) && !def.isFinisher);
+    if (victimChargingThunder && isUltBreak) {
+      victim.thunderCharge = null;
+      victim.pendingJumpStrike = null;
+      victim.redFlashFrames = 0;
+    }
     if (victimHasArmor) {
       this.emit({
         kind: 'hit',
         x: (attacker.x + victim.x) * 0.5,
         y: victim.y + 1.4,
         z: (attacker.z + victim.z) * 0.5,
-        colorHex: 0xfde047,
+        colorHex: victimChargingThunder ? 0x38bdf8 : 0xfde047,
         fighterId: attacker.id,
         targetId: victim.id,
-        text: '霸体',
-        scale: 1.0,
+        text: victimChargingThunder ? '雷体霸体!' : '霸体',
+        scale: victimChargingThunder ? 1.35 : 1.0,
       });
       return;
     }
@@ -2526,15 +2583,18 @@ export class GameEngine {
       victim.stateFrame = 0;
       // Hitstun scaled to match fast A1/A2 vs slow heavy A3!
       const remainingAttack = Math.max(0, attacker.stateDuration - attacker.stateFrame);
-      const isA12 = def.id === 'A1' || def.id === 'A2';
+      const isA1 = def.id === 'A1';
+      const isA2Hit = def.id === 'A2';
       const isA3Hit = def.id === 'A3';
       victim.stateDuration = isWaterBlinkHit
         ? 52
         : isA3Hit
           ? Math.max(52, remainingAttack + 30)
-          : isA12
-            ? Math.max(30, remainingAttack + 20)
-            : Math.max(remainingAttack + 24, Math.min(54, Math.round(def.hitstun * 0.65)));
+          : isA2Hit
+            ? Math.max(48, remainingAttack + 38) // Holds victim reliably through A3's slow 18-20f leap startup!
+            : isA1
+              ? Math.max(30, remainingAttack + 20)
+              : Math.max(remainingAttack + 24, Math.min(54, Math.round(def.hitstun * 0.65)));
       const reactKind: HitReactKind =
         def.id === 'A3'
           ? 'stagger_back'
@@ -3586,23 +3646,25 @@ export class GameEngine {
             text: castTextMap[tFam],
             scale: 2.0,
           });
-          // Dedicated Skill 4 close-up windup animation in 1v1/training; simplified in 2v2!
+          // Dedicated 2.0s (120f) Skill 4 close-up cinematic animation in 1v1/training; simplified in 2v2!
           if (this.mode !== '2v2') {
-            this.cinematicMax = 40;
-            this.cinematicTimer = 40;
+            this.cinematicMax = 120;
+            this.cinematicTimer = 120;
             this.cinematicFighterId = f.id;
             this.cinematicTitle = castTextMap[tFam].replace('★ ', '');
             this.cinematicSub = `${DEITY_NAMES[tFam]} · 觉醒奥义`;
-            this.cinematicDesc = '';
+            this.cinematicDesc = tFam === 'fire' ? '裂地熔核 · 轰天炎瀑' : tFam === 'thunder' ? '万雷天域 · 绝境雷狱' : tFam === 'water' ? '化身游龙 · 无CD瞬斩' : '星界化形 · 双神共鸣';
             this.cinematicFamily = tFam;
             this.cinematicColorHex = DEITY_COLORS[tFam];
             this.cinematicPendingKnockback = false;
             this.cinematicPendingSkill4 = { fighterId: f.id, skillId: sid };
             f.state = 'transform';
             f.stateFrame = 0;
-            f.stateDuration = 40;
+            f.stateDuration = 120;
+            f.invulnFrames = 140;
             f.vx = 0;
             f.vz = 0;
+            this.shake = Math.max(this.shake, 0.42);
             return;
           }
           this.startAttack(f, sid, 'neutral', true);
@@ -3658,8 +3720,10 @@ export class GameEngine {
       water: '潮汐银锋三叉戟 · 被动: QTE闪身背后加长僵直',
       witch: '高达星界法杖 · 被动: 召唤双冥魂傀儡协击',
     };
-    this.cinematicMax = 120;
+    this.cinematicMax = 150;
     this.cinematicTimer = this.cinematicMax;
+    f.stateDuration = this.cinematicMax;
+    f.invulnFrames = this.cinematicMax + 35;
     this.cinematicFighterId = f.id;
     this.cinematicTitle = formDef.name;
     this.cinematicSub = `${formDef.title} · 已转职为`;

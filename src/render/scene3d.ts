@@ -218,6 +218,8 @@ export class Scene3D {
   private bolts: LightningBoltFx[] = [];
 
   private particleGeo = new THREE.OctahedronGeometry(0.11, 0);
+  private shockShellGeo = new THREE.SphereGeometry(0.36, 16, 12);
+  private shockShells: { mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number }[] = [];
   private ringGeo = new THREE.PlaneGeometry(2.05, 2.05);
   private pillarGeo = new THREE.CylinderGeometry(0.85, 1.28, 24, 24, 1, true);
   private slashGeo = new THREE.PlaneGeometry(3.85, 3.85);
@@ -1898,24 +1900,36 @@ export class Scene3D {
       }
 
       if (ev.kind === 'skill4_cast') {
-        this.spawnPillar(ev.x, ev.z, ev.colorHex, 2.0, 0.78);
-        this.spawnRing(ev.x, 0.25, ev.z, ev.colorHex, 11.0, 0);
-        this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, 38, 2.0);
-        for (let b = 0; b < 5; b++) {
-          const a = (b / 5) * Math.PI * 2;
-          this.spawnLightningBolt(ev.x + Math.cos(a) * 3.0, 17, ev.z + Math.sin(a) * 3.0, ev.x + Math.cos(a) * 1.4, 0.2, ev.z + Math.sin(a) * 1.4, ev.colorHex, 0.42);
+        // Epic ultimate activation explosion!
+        this.spawnPillar(ev.x, ev.z, ev.colorHex, 2.8, 1.25);
+        this.spawnShockShell(ev.x, ev.y - 0.3, ev.z, ev.colorHex, 5.8, 0.28);
+        this.spawnShockShell(ev.x, ev.y - 0.2, ev.z, 0xffffff, 4.2, 0.2);
+        this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, 3.2);
+        this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, 52, 2.35);
+        this.spawnBurst(ev.x, ev.y + 0.3, ev.z, 0xffffff, 22, 1.9);
+        for (let b = 0; b < 8; b++) {
+          const a = (b / 8) * Math.PI * 2;
+          const r = 1.6 + (b % 2) * 1.9;
+          this.spawnLightningBolt(ev.x + Math.cos(a) * r * 1.35, 20, ev.z + Math.sin(a) * r * 1.35, ev.x + Math.cos(a) * r * 0.65, 0.15, ev.z + Math.sin(a) * r * 0.65, b % 2 === 0 ? 0xffffff : ev.colorHex, 0.56);
         }
         this.flashLight.color.setHex(ev.colorHex);
-        this.flashLight.position.set(ev.x, 5, ev.z);
-        this.flashLightIntensity = 15;
-        this.fovPunch = 6.8;
-        this.postfx.pulseBloom(0.88);
+        this.flashLight.position.set(ev.x, 5.5, ev.z);
+        this.flashLightIntensity = 26;
+        this.fovPunch = 11.5;
+        this.postfx.pulseBloom(1.32);
         continue;
       }
 
       if (ev.kind === 'projectile_hit') {
-        this.spawnHitFlare(ev.x, ev.y, ev.z, 0xfb923c, 1.2);
-        this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, 12, 0.95);
+        const s = ev.scale ?? 1.2;
+        this.spawnHitFlare(ev.x, ev.y, ev.z, ev.colorHex, 1.45 * Math.min(1.8, s));
+        this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, 1.65);
+        this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, 2.4, 0.18);
+        this.spawnArmorSparks(ev.x, ev.y, ev.z, ev.colorHex, 18, 1.25);
+        this.flashLight.color.setHex(ev.colorHex);
+        this.flashLight.position.set(ev.x, ev.y, ev.z);
+        this.flashLightIntensity = Math.max(this.flashLightIntensity, 7.5);
+        this.postfx.pulseBloom(0.6);
         continue;
       }
 
@@ -2025,11 +2039,22 @@ export class Scene3D {
       }
 
       if (ev.kind === 'element_reaction') {
-        this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, 20, 1.35);
-        this.spawnArmorSparks(ev.x, ev.y, ev.z, 0xffffff, 14, 1.35);
+        // Massive dual-color elemental reaction detonation!
+        this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, 5.2, 0.28);
+        this.spawnShockShell(ev.x, ev.y, ev.z, 0xffffff, 3.6, 0.18);
+        this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, 2.9);
+        this.spawnCrossFlash(ev.x, ev.y, ev.z, 0xffffff, 2.2);
+        this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, 38, 2.1);
+        this.spawnArmorSparks(ev.x, ev.y, ev.z, 0xffffff, 26, 1.85);
+        for (let b = 0; b < 4; b++) {
+          const a = (b / 4) * Math.PI * 2 + Math.random() * 0.6;
+          this.spawnLightningBolt(ev.x + Math.cos(a) * 2.5, 14, ev.z + Math.sin(a) * 2.5, ev.x, ev.y, ev.z, b % 2 === 0 ? ev.colorHex : 0xffffff, 0.34);
+        }
         this.flashLight.color.setHex(ev.colorHex);
-        this.flashLight.position.set(ev.x, ev.y, ev.z);
-        this.flashLightIntensity = Math.max(this.flashLightIntensity, 5.5);
+        this.flashLight.position.set(ev.x, ev.y + 0.5, ev.z);
+        this.flashLightIntensity = Math.max(this.flashLightIntensity, 20);
+        this.fovPunch = Math.max(this.fovPunch, 7.6);
+        this.postfx.pulseBloom(1.18);
         continue;
       }
 
@@ -2073,14 +2098,28 @@ export class Scene3D {
       if (ev.kind === 'hit' || ev.kind === 'launch' || ev.kind === 'perfect_dodge' || ev.kind === 'ko') {
         // Crisp localized metallic impact sparks RIGHT at the exact blade-on-armor contact point!
         const s = ev.scale ?? 1;
-        this.spawnArmorSparks(ev.x, ev.y, ev.z, ev.kind === 'perfect_dodge' ? ev.colorHex : 0xfef08a, ev.kind === 'ko' ? 24 : ev.kind === 'launch' ? 18 : 14, s);
-        this.flashLight.color.setHex(ev.kind === 'perfect_dodge' ? ev.colorHex : 0xfb923c);
+        const isAwakenedHit = s >= 1.3 || ev.kind === 'launch' || ev.kind === 'ko';
+        const sparkColor = ev.kind === 'perfect_dodge' ? ev.colorHex : isAwakenedHit ? ev.colorHex : 0xfef08a;
+        const sparkCount = ev.kind === 'ko' ? 42 : ev.kind === 'launch' ? 30 : isAwakenedHit ? 22 : 14;
+        this.spawnArmorSparks(ev.x, ev.y, ev.z, sparkColor, sparkCount, s);
+        if (isAwakenedHit && ev.kind !== 'perfect_dodge') {
+          this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, Math.min(2.8, 1.2 + s * 0.55));
+          this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, Math.min(4.4, 1.65 + s * 0.9), 0.19);
+          this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, ev.kind === 'ko' ? 28 : ev.kind === 'launch' ? 18 : 10, Math.min(2.0, s * 0.85));
+          this.postfx.pulseBloom(ev.kind === 'ko' ? 1.15 : ev.kind === 'launch' ? 0.86 : 0.54);
+          if (ev.kind === 'launch') this.fovPunch = Math.max(this.fovPunch, 3.2 + Math.min(3.5, s));
+          if (ev.kind === 'ko') this.fovPunch = Math.max(this.fovPunch, 8.2);
+        }
+        this.flashLight.color.setHex(ev.kind === 'perfect_dodge' ? ev.colorHex : isAwakenedHit ? ev.colorHex : 0xfb923c);
         this.flashLight.position.set(ev.x, ev.y + 0.15, ev.z);
-        this.flashLightIntensity = Math.max(this.flashLightIntensity, ev.kind === 'launch' ? 4.2 : 2.8);
+        this.flashLightIntensity = Math.max(
+          this.flashLightIntensity,
+          ev.kind === 'ko' ? 24 : ev.kind === 'launch' ? 14 : isAwakenedHit ? 8.5 : 3.2,
+        );
       }
 
       if (ev.kind === 'launch' && (ev.scale ?? 1) >= 1.5) {
-        this.spawnHitFlare(ev.x, ev.y + 0.15, ev.z, 0xfef08a, 1.45);
+        this.spawnHitFlare(ev.x, ev.y + 0.15, ev.z, ev.colorHex, 1.85);
       }
     }
   }
@@ -2198,6 +2237,55 @@ export class Scene3D {
     fire.scale.setScalar(3.6 * Math.min(1.6, scale));
     this.scene.add(fire);
     this.particles.push({ mesh: fire, vx: 0, vy: 0.5, vz: 0, gravity: 0, life: 0, maxLife: 0.18 });
+  }
+
+  /** Anime razor-sharp 4-point white-hot impact star slash (punchy HIT feedback, zero lingering fog!). */
+  private spawnCrossFlash(x: number, y: number, z: number, colorHex: number, scale: number): void {
+    const rot = Math.random() * Math.PI;
+    for (let i = 0; i < 2; i++) {
+      const mat = new THREE.MeshBasicMaterial({
+        color: i === 0 ? 0xffffff : colorHex,
+        transparent: true,
+        opacity: 0.96,
+        blending: THREE.AdditiveBlending,
+        depthWrite: false,
+      });
+      const ray = new THREE.Mesh(this.particleGeo, mat);
+      ray.position.set(x, y, z);
+      ray.rotation.set(0, rot + i * (Math.PI * 0.5), (Math.random() - 0.5) * 0.55);
+      ray.scale.set(0.18 * scale, 0.18 * scale, 4.4 * scale);
+      this.scene.add(ray);
+      this.particles.push({ mesh: ray, vx: 0, vy: 0, vz: 0, gravity: 0, life: 0, maxLife: 0.12 });
+    }
+  }
+
+  /** Fast expanding spherical plasma explosion shell right at the contact point (snaps away cleanly!). */
+  private spawnShockShell(x: number, y: number, z: number, colorHex: number, maxScale: number, maxLife: number): void {
+    const mat = new THREE.MeshBasicMaterial({
+      color: colorHex,
+      transparent: true,
+      opacity: 0.65,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const shell = new THREE.Mesh(this.shockShellGeo, mat);
+    shell.position.set(x, y, z);
+    shell.scale.setScalar(0.18);
+    this.scene.add(shell);
+    this.shockShells.push({ mesh: shell, life: 0, maxLife, maxScale });
+    this.spawnBurst(x, y, z, colorHex, Math.min(18, Math.round(maxScale * 2.8)), maxScale * 0.45);
+  }
+
+  /** Towering volcanic magma geyser erupting out of Fire's S4 lava fissures! */
+  private spawnMagmaGeyser(x: number, z: number, scale: number): void {
+    this.spawnPillar(x, z, 0xf97316, 0.65 * scale, 0.46);
+    this.spawnPillar(x, z, 0xfef08a, 0.35 * scale, 0.32);
+    this.spawnBurst(x, 0.6, z, 0xef4444, 10, 1.55 * scale);
+    this.spawnBurst(x, 1.4, z, 0xfef08a, 6, 1.3 * scale);
+    this.flashLight.color.setHex(0xf97316);
+    this.flashLight.position.set(x, 2.2, z);
+    this.flashLightIntensity = Math.max(this.flashLightIntensity, 10.5);
   }
 
   private spawnRing(_x: number, _y: number, _z: number, _colorHex: number, _maxScale: number, _delay = 0): void {
@@ -2886,9 +2974,48 @@ export class Scene3D {
         this.spawnBurst(f.x, f.y + 1.85, f.z, 0xef4444, 4, 0.72);
       }
 
-      // Fire B: subtle flame embers on trailing dash; Water dragon: aqua spray!
-      if ((f.dragonFormFrames ?? 0) > 0 && Math.random() < 0.55) {
-        this.spawnBurst(f.x + (Math.random() - 0.5) * 0.6, f.y + 1.1, f.z + (Math.random() - 0.5) * 0.6, 0x22d3ee, 1, 0.85);
+      // Thunder X/B 1.5s intense converging lightning charge aura!
+      if (f.thunderCharge) {
+        const q = Math.max(0.05, Math.min(1, f.thunderCharge.frame / f.thunderCharge.maxFrames));
+        const boltChance = 0.25 + q * 0.58;
+        if (Math.random() < boltChance) {
+          const ang = Math.random() * Math.PI * 2;
+          const dist = 1.6 + (1 - q) * 1.9;
+          const sy = f.y + 0.4 + Math.random() * 2.6;
+          this.spawnLightningBolt(
+            f.x + Math.cos(ang) * dist,
+            sy,
+            f.z + Math.sin(ang) * dist,
+            f.x + (Math.random() - 0.5) * 0.35,
+            f.y + 1.25 + (Math.random() - 0.5) * 0.4,
+            f.z + (Math.random() - 0.5) * 0.35,
+            q > 0.65 && Math.random() > 0.4 ? 0xffffff : 0x38bdf8,
+            0.12 + q * 0.14,
+          );
+        }
+        if (f.thunderCharge.frame % Math.max(4, Math.round(14 - q * 10)) === 0) {
+          this.spawnArmorSparks(f.x, f.y + 1.35, f.z, q > 0.7 ? 0xffffff : 0x7dd3fc, Math.round(6 + q * 12), 0.75 + q * 0.9);
+          this.flashLight.color.setHex(f.thunderCharge.skill === 'B' && q > 0.55 ? 0xf87171 : 0x38bdf8);
+          this.flashLight.position.set(f.x, f.y + 1.8, f.z);
+          this.flashLightIntensity = Math.max(this.flashLightIntensity, 4.5 + q * 12.5);
+          if (q > 0.85) this.postfx.pulseBloom(0.58);
+        }
+      }
+
+      // Fire B: subtle flame embers on trailing dash; Water dragon: swirling aqua spray & blade mist!
+      if ((f.dragonFormFrames ?? 0) > 0) {
+        if (Math.random() < 0.85) {
+          const ang = this.clock * 9.5 + Math.random() * Math.PI * 2;
+          const r = 0.72 + Math.random() * 0.35;
+          this.spawnBurst(
+            f.x + Math.cos(ang) * r,
+            f.y + 0.55 + Math.random() * 1.4,
+            f.z + Math.sin(ang) * r,
+            Math.random() > 0.35 ? 0x22d3ee : 0xe0f2fe,
+            2,
+            1.15,
+          );
+        }
       }
 
       const form = FORMS[f.form];
@@ -3604,15 +3731,30 @@ export class Scene3D {
       // Final lock-in shockwave burst once all modular armor parts finish snapping on (p >= 0.46)!
       if (p >= 0.46 && !this.spiritMergedBurstDone) {
         this.spiritMergedBurstDone = true;
-        this.spawnPillar(cineFighter.x, cineFighter.z, cinematic.colorHex, 1.9, 0.72);
-        this.spawnRing(cineFighter.x, 0.25, cineFighter.z, cinematic.colorHex, 11.5, 0);
-        this.spawnRing(cineFighter.x, 0.75, cineFighter.z, 0xffffff, 8.2, 0.06);
-        this.spawnBurst(cineFighter.x, 1.8, cineFighter.z, cinematic.colorHex, 32, 1.8);
+        this.spawnPillar(cineFighter.x, cineFighter.z, cinematic.colorHex, 2.9, 1.18);
+        this.spawnShockShell(cineFighter.x, 1.6, cineFighter.z, cinematic.colorHex, 6.2, 0.3);
+        this.spawnShockShell(cineFighter.x, 1.7, cineFighter.z, 0xffffff, 4.4, 0.22);
+        this.spawnCrossFlash(cineFighter.x, 1.8, cineFighter.z, cinematic.colorHex, 3.6);
+        this.spawnBurst(cineFighter.x, 1.8, cineFighter.z, cinematic.colorHex, 58, 2.4);
+        this.spawnBurst(cineFighter.x, 2.0, cineFighter.z, 0xffffff, 22, 1.9);
+        for (let b = 0; b < 6; b++) {
+          const a = (b / 6) * Math.PI * 2;
+          this.spawnLightningBolt(
+            cineFighter.x + Math.cos(a) * 3.8,
+            19,
+            cineFighter.z + Math.sin(a) * 3.8,
+            cineFighter.x + Math.cos(a) * 1.1,
+            0.18,
+            cineFighter.z + Math.sin(a) * 1.1,
+            b % 2 === 0 ? 0xffffff : cinematic.colorHex,
+            0.48,
+          );
+        }
         this.flashLight.color.setHex(cinematic.colorHex);
-        this.flashLight.position.set(cineFighter.x, 4.5, cineFighter.z);
-        this.flashLightIntensity = 12;
-        this.fovPunch = 6.5;
-        this.postfx.pulseBloom(0.5);
+        this.flashLight.position.set(cineFighter.x, 4.8, cineFighter.z);
+        this.flashLightIntensity = 26;
+        this.fovPunch = 10.5;
+        this.postfx.pulseBloom(1.22);
       }
 
       // Per-deity UNIQUE close-up camera choreography!
@@ -3767,13 +3909,28 @@ export class Scene3D {
       p.mesh.position.x += p.vx * worldDt;
       p.mesh.position.y += p.vy * worldDt;
       p.mesh.position.z += p.vz * worldDt;
-      if (p.mesh.scale.z > p.mesh.scale.x * 1.5) {
+      if (p.mesh.scale.z > p.mesh.scale.x * 1.5 && p.vx * p.vx + p.vy * p.vy + p.vz * p.vz > 0.01) {
         p.mesh.lookAt(p.mesh.position.x + p.vx, p.mesh.position.y + p.vy, p.mesh.position.z + p.vz);
-      } else {
+      } else if (p.mesh.scale.z <= p.mesh.scale.x * 1.5) {
         p.mesh.rotation.x += 6 * worldDt;
         p.mesh.rotation.y += 6 * worldDt;
       }
       (p.mesh.material as THREE.MeshBasicMaterial).opacity = 1 - p.life / p.maxLife;
+    }
+
+    for (let i = this.shockShells.length - 1; i >= 0; i--) {
+      const sh = this.shockShells[i];
+      sh.life += dt;
+      if (sh.life >= sh.maxLife) {
+        this.scene.remove(sh.mesh);
+        (sh.mesh.material as THREE.Material).dispose();
+        this.shockShells.splice(i, 1);
+        continue;
+      }
+      const t = sh.life / sh.maxLife;
+      const ease = 1 - Math.pow(1 - t, 3);
+      sh.mesh.scale.setScalar(0.18 + sh.maxScale * ease);
+      (sh.mesh.material as THREE.MeshBasicMaterial).opacity = 0.62 * Math.pow(1 - t, 1.8);
     }
 
     // Stream vertical energy pillar streaks upward seamlessly
@@ -4120,32 +4277,44 @@ export class Scene3D {
       if (h.kind === 'fire_trail' || h.kind === 'lava_fissure') {
         hv.runeMat.color.setHex(h.kind === 'lava_fissure' ? 0xef4444 : 0xf97316);
         hv.outerRingMat.color.setHex(0xfb923c);
-        if (Math.random() < (h.kind === 'lava_fissure' ? 0.65 : 0.3)) {
+        if (h.kind === 'lava_fissure') {
+          hv.boltTimer -= dt;
+          if (hv.boltTimer <= 0 && fade > 0.15) {
+            hv.boltTimer = 0.26 + Math.random() * 0.2;
+            const a = Math.random() * Math.PI * 2;
+            const r = Math.random() * h.radius * 0.65;
+            this.spawnMagmaGeyser(h.x + Math.cos(a) * r, h.z + Math.sin(a) * r, h.radius > 1.9 ? 1.35 : 0.95);
+          }
+        } else if (Math.random() < 0.35) {
           const a = Math.random() * Math.PI * 2;
           const r = Math.random() * h.radius * 0.75;
-          this.spawnBurst(h.x + Math.cos(a) * r, 0.25, h.z + Math.sin(a) * r, Math.random() > 0.4 ? 0xf97316 : 0xfef08a, 1, h.kind === 'lava_fissure' ? 1.15 : 0.75);
+          this.spawnBurst(h.x + Math.cos(a) * r, 0.25, h.z + Math.sin(a) * r, Math.random() > 0.4 ? 0xf97316 : 0xfef08a, 2, 0.85);
         }
         continue;
       }
 
-      // Periodic falling jagged 3D lightning bolts inside the hazard zone!
+      // Periodic falling jagged 3D lightning bolts inside the hazard zone (crackling sky-to-ground storm!)
       hv.boltTimer -= dt;
       if (hv.boltTimer <= 0 && fade > 0.15) {
-        hv.boltTimer = 0.16 + Math.random() * 0.22;
+        const isDomain = h.kind === 'zeus_domain';
+        hv.boltTimer = isDomain ? 0.08 + Math.random() * 0.1 : 0.16 + Math.random() * 0.22;
         const a = Math.random() * Math.PI * 2;
-        const r = Math.random() * h.radius * 0.82;
+        const r = Math.random() * h.radius * 0.85;
         const bx = h.x + Math.cos(a) * r;
         const bz = h.z + Math.sin(a) * r;
         this.spawnLightningBolt(
-          bx + (Math.random() - 0.5) * 1.1,
-          11 + Math.random() * 5,
-          bz + (Math.random() - 0.5) * 1.1,
+          bx + (Math.random() - 0.5) * 1.6,
+          isDomain ? 16 + Math.random() * 6 : 11 + Math.random() * 5,
+          bz + (Math.random() - 0.5) * 1.6,
           bx,
           0.08,
           bz,
-          Math.random() > 0.35 ? 0xe0f2fe : 0x38bdf8,
-          0.16,
+          Math.random() > 0.3 ? 0xe0f2fe : 0x38bdf8,
+          isDomain ? 0.24 : 0.16,
         );
+        if (isDomain) {
+          this.spawnArmorSparks(bx, 0.35, bz, 0x7dd3fc, 8, 1.1);
+        }
       }
     }
 
