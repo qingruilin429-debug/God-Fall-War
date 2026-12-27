@@ -33,6 +33,18 @@ function randomRoomCode() {
   return out;
 }
 
+const VALID_FORMS = new Set([
+  'mortal',
+  'prometheus_1',
+  'zeus_1',
+  'poseidon_1',
+  'hecate_1',
+  'prometheus_2',
+  'zeus_2',
+  'poseidon_2',
+  'hecate_2',
+]);
+
 function serializeRoom(room) {
   return {
     type: 'room_state',
@@ -40,6 +52,7 @@ function serializeRoom(room) {
     mode: room.mode,
     hostId: room.hostId,
     started: room.started,
+    startAdvanced: Boolean(room.startAdvanced),
     slots: room.slots.map((s) => ({
       slotId: s.slotId,
       team: s.team,
@@ -47,6 +60,7 @@ function serializeRoom(room) {
       clientId: s.clientId || null,
       name: s.name,
       diff: s.diff || 'normal',
+      startForm: VALID_FORMS.has(s.startForm) ? s.startForm : 'mortal',
     })),
   };
 }
@@ -61,15 +75,15 @@ function broadcast(room, payload) {
 function defaultSlots(mode) {
   if (mode === '2v2') {
     return [
-      { slotId: 'p1', team: 0, kind: 'empty', name: '空位' },
-      { slotId: 'a1', team: 0, kind: 'empty', name: '空位' },
-      { slotId: 'e1', team: 1, kind: 'empty', name: '空位' },
-      { slotId: 'e2', team: 1, kind: 'empty', name: '空位' },
+      { slotId: 'p1', team: 0, kind: 'empty', name: '空位', startForm: 'mortal' },
+      { slotId: 'a1', team: 0, kind: 'empty', name: '空位', startForm: 'mortal' },
+      { slotId: 'e1', team: 1, kind: 'empty', name: '空位', startForm: 'mortal' },
+      { slotId: 'e2', team: 1, kind: 'empty', name: '空位', startForm: 'mortal' },
     ];
   }
   return [
-    { slotId: 'p1', team: 0, kind: 'empty', name: '空位' },
-    { slotId: 'e1', team: 1, kind: 'empty', name: '空位' },
+    { slotId: 'p1', team: 0, kind: 'empty', name: '空位', startForm: 'mortal' },
+    { slotId: 'e1', team: 1, kind: 'empty', name: '空位', startForm: 'mortal' },
   ];
 }
 
@@ -106,6 +120,7 @@ wss.on('connection', (ws) => {
           mode,
           hostId: clientId,
           started: false,
+          startAdvanced: false,
           clients: new Map(),
           slots: defaultSlots(mode),
         };
@@ -167,7 +182,19 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    if (msg.type === 'start_match' && room.hostId === clientId) {
+    if (msg.type === 'set_start_config' && room.hostId === clientId) {
+      if (typeof msg.startAdvanced === 'boolean') {
+        room.startAdvanced = msg.startAdvanced;
+      }
+      if (msg.slotId && typeof msg.startForm === 'string' && VALID_FORMS.has(msg.startForm)) {
+        const slot = room.slots.find((s) => s.slotId === msg.slotId);
+        if (slot) slot.startForm = msg.startForm;
+      }
+      broadcast(room, serializeRoom(room));
+      return;
+    }
+
+    if ((msg.type === 'start_match' || msg.type === 'restart_match') && room.hostId === clientId) {
       room.started = true;
       const seed = Math.floor(Math.random() * 1e9);
       broadcast(room, {
@@ -175,8 +202,15 @@ wss.on('connection', (ws) => {
         roomId: room.roomId,
         mode: room.mode,
         seed,
+        startAdvanced: Boolean(room.startAdvanced),
         slots: serializeRoom(room).slots,
       });
+      return;
+    }
+
+    if (msg.type === 'return_lobby' && room.hostId === clientId) {
+      room.started = false;
+      broadcast(room, { type: 'return_lobby', room: serializeRoom(room) });
       return;
     }
 

@@ -1,4 +1,4 @@
-import type { AiDifficulty, GameMode, PlayerInput } from '../sim/types';
+import type { AiDifficulty, FormId, GameMode, PlayerInput } from '../sim/types';
 
 export interface LobbySlot {
   slotId: string;
@@ -7,6 +7,7 @@ export interface LobbySlot {
   clientId: string | null;
   name: string;
   diff: AiDifficulty;
+  startForm?: FormId;
 }
 
 export interface RoomStateMsg {
@@ -14,6 +15,7 @@ export interface RoomStateMsg {
   mode: GameMode;
   hostId: string;
   started: boolean;
+  startAdvanced?: boolean;
   slots: LobbySlot[];
 }
 
@@ -25,7 +27,14 @@ export class OnlineClient {
   public errorText = '';
 
   public onRoomUpdate?: (state: RoomStateMsg | null) => void;
-  public onMatchStart?: (payload: { roomId: string; mode: GameMode; seed: number; slots: LobbySlot[] }) => void;
+  public onMatchStart?: (payload: {
+    roomId: string;
+    mode: GameMode;
+    seed: number;
+    startAdvanced?: boolean;
+    slots: LobbySlot[];
+  }) => void;
+  public onReturnLobby?: (state: RoomStateMsg) => void;
   public onRemoteInput?: (slotId: string, tick: number, input: PlayerInput) => void;
 
   public connect(serverUrl: string, onOpen: () => void): void {
@@ -58,7 +67,19 @@ export class OnlineClient {
         this.roomState = msg as unknown as RoomStateMsg;
         this.onRoomUpdate?.(this.roomState);
       } else if (msg.type === 'match_started') {
-        this.onMatchStart?.(msg as unknown as { roomId: string; mode: GameMode; seed: number; slots: LobbySlot[] });
+        this.onMatchStart?.(
+          msg as unknown as {
+            roomId: string;
+            mode: GameMode;
+            seed: number;
+            startAdvanced?: boolean;
+            slots: LobbySlot[];
+          },
+        );
+      } else if (msg.type === 'return_lobby') {
+        const room = msg.room as RoomStateMsg;
+        this.roomState = room;
+        this.onReturnLobby?.(room);
       } else if (msg.type === 'input_frame') {
         this.onRemoteInput?.(String(msg.slotId), Number(msg.tick), msg.input as PlayerInput);
       } else if (msg.type === 'error') {
@@ -97,8 +118,20 @@ export class OnlineClient {
     this.send({ type: 'set_team', slotId });
   }
 
+  public setStartConfig(startAdvanced?: boolean, slotId?: string, startForm?: FormId): void {
+    this.send({ type: 'set_start_config', startAdvanced, slotId, startForm });
+  }
+
   public startMatch(): void {
     this.send({ type: 'start_match' });
+  }
+
+  public restartMatch(): void {
+    this.send({ type: 'restart_match' });
+  }
+
+  public returnToLobby(): void {
+    this.send({ type: 'return_lobby' });
   }
 
   public sendInput(slotId: string, tick: number, input: PlayerInput): void {
