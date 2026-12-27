@@ -191,10 +191,14 @@ wss.on('connection', (ws) => {
       if (msg.slotId && typeof msg.startForm === 'string' && VALID_FORMS.has(msg.startForm)) {
         const slot = room.slots.find((s) => s.slotId === msg.slotId);
         const mySlot = room.slots.find((s) => s.clientId === clientId);
+        const teamHasHuman = slot
+          ? room.slots.some((x) => x.team === slot.team && x.kind === 'human')
+          : false;
         const canPick =
           slot &&
           ((slot.kind === 'human' && slot.clientId === clientId) ||
-            (slot.kind === 'bot' && Boolean(mySlot && mySlot.team === slot.team)));
+            (slot.kind === 'bot' &&
+              (Boolean(mySlot && mySlot.team === slot.team) || (!teamHasHuman && room.hostId === clientId))));
         if (canPick) {
           slot.startForm = msg.startForm;
           changed = true;

@@ -432,10 +432,12 @@ export class Hud {
         .filter((s: LobbySlot) => s.team === team)
         .map((s: LobbySlot) => {
           const sf = (s.startForm ?? 'mortal') as FormId;
+          const teamHasHuman = room.slots.some((x: LobbySlot) => x.team === s.team && x.kind === 'human');
           const canPickForm =
             startAdv &&
             ((s.kind === 'human' && s.clientId === this.onlineClientId) ||
-              (s.kind === 'bot' && Boolean(mySlot && mySlot.team === s.team)));
+              (s.kind === 'bot' &&
+                (Boolean(mySlot && mySlot.team === s.team) || (!teamHasHuman && isHost))));
           const formPick =
             startAdv && s.kind !== 'empty'
               ? canPickForm
