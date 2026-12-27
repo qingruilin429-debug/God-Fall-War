@@ -2121,7 +2121,18 @@ export class GameEngine {
       const vicBox = this.modelHitboxes.get(victim.id);
       let hit = false;
       let hitPoint: { x: number; y: number; z: number } | undefined;
-      if (atkBox && vicBox) {
+      if (def.id === 'FIN_GAMMA') {
+        // Centerline guarantee for Water combo finisher so the final slam never whiffs off-axis!
+        const dx = victim.x - attacker.x;
+        const dz = victim.z - attacker.z;
+        const dist = Math.hypot(dx, dz);
+        const fwdDist = dx * fx + dz * fz;
+        if (dist <= 4.4 && fwdDist >= -0.4) {
+          hit = true;
+          hitPoint = { x: victim.x, y: victim.y + 1.32, z: victim.z };
+        }
+      }
+      if (!hit && atkBox && vicBox) {
         // Extend live blade tip along blade direction for A3 overhead reach bonus (+0.3 body length)!
         const bdx = atkBox.tx - atkBox.gx;
         const bdy = atkBox.ty - atkBox.gy;

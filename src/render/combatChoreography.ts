@@ -1237,14 +1237,24 @@ export function evaluateCombatPose(
         out.bones.lKneeX = 1.05 * w;
         out.bones.rLegX = 0.42 * w;
       } else if (isGamma) {
-        // γ / Poseidon: massive soaring whirlpool spin slam!
+        // γ / Poseidon finisher: centered soaring hydro slam straight down the MIDLINE (zero whiff!)
         out.bodyPosY = lerp(0.9 * peak, -0.14, t);
-        out.bodyPosZ = lerp(0.08, 0.44, t);
-        out.bodyRotX = lerp(-0.34, 0.56 * peak, t);
-        out.bodyRotY = t * Math.PI * (isT2 ? 2.4 : 1.85);
-        out.weaponRotX = lerp(-2.2, 1.15, t);
-        out.bones.rArmX = lerp(-2.6, 0.85, t);
-        out.bones.lArmX = -1.25;
+        out.bodyPosZ = lerp(0.08, 0.52, t);
+        out.bodyRotX = lerp(-0.34, 0.42 * peak, t);
+        out.bodyRotY = 0;
+        out.weaponRotX = lerp(-2.35, 0.92, t);
+        out.weaponRotY = 0;
+        out.weaponRotZ = 0;
+        out.bones.rArmX = lerp(-2.85, 0.24, t);
+        out.bones.lArmX = lerp(-2.85, 0.24, t);
+        out.bones.rArmY = 0.48;
+        out.bones.lArmY = -0.48;
+        out.bones.rForeX = -0.28;
+        out.bones.lForeX = -0.28;
+        out.bones.lArmZ = -1.14;
+        out.bones.rArmZ = 1.14;
+        out.bones.spineX = lerp(-0.28, 0.46, t);
+        out.bones.spineY = 0;
         out.bones.lLegX = -0.68;
         out.bones.rLegX = 0.64;
       } else if (isBeta) {

@@ -3007,6 +3007,49 @@ export class Scene3D {
         );
       }
 
+      // Combo-route visual aura on ANY form (including mortal!) so players instantly see which route is active!
+      if (f.routeId && f.routeTimer > 0) {
+        const rt = f.routeId;
+        if (rt === 'beta' || rt === 'omega') {
+          if (Math.random() < (rt === 'omega' ? 0.5 : 0.38)) {
+            const a = Math.random() * Math.PI * 2;
+            const r = 0.58 + Math.random() * 0.45;
+            this.spawnLightningBolt(
+              f.x + Math.cos(a) * r,
+              f.y + 0.3 + Math.random() * 1.5,
+              f.z + Math.sin(a) * r,
+              f.x + Math.cos(a + 1.2) * r * 0.75,
+              f.y + 0.5 + Math.random() * 1.4,
+              f.z + Math.sin(a + 1.2) * r * 0.75,
+              rt === 'omega' ? 0xfef08a : 0x7dd3fc,
+              0.12,
+            );
+          }
+        }
+        if (Math.random() < 0.62) {
+          const a = this.clock * (rt === 'gamma' ? 9.5 : 6.2) + Math.random() * Math.PI * 2;
+          const r = 0.62 + Math.random() * 0.28;
+          const col =
+            rt === 'alpha'
+              ? (Math.random() > 0.35 ? 0xf97316 : 0xfef08a)
+              : rt === 'beta'
+                ? (Math.random() > 0.35 ? 0x38bdf8 : 0xe0f2fe)
+                : rt === 'gamma'
+                  ? (Math.random() > 0.35 ? 0x06b6d4 : 0xecfeff)
+                  : rt === 'delta'
+                    ? (Math.random() > 0.35 ? 0xa855f7 : 0xf5d0fe)
+                    : (Math.random() > 0.35 ? 0xfde047 : 0xffffff);
+          this.spawnBurst(
+            f.x + Math.cos(a) * r,
+            f.y + 0.45 + Math.random() * 1.35,
+            f.z + Math.sin(a) * r,
+            col,
+            1,
+            rt === 'omega' ? 0.92 : 0.74,
+          );
+        }
+      }
+
       // Red-flash eye/head warning glint during unblockable dodge-only attacks!
       if ((f.redFlashFrames ?? 0) > 0 && (f.redFlashFrames ?? 0) % 6 === 0) {
         this.spawnBurst(f.x, f.y + 1.85, f.z, 0xef4444, 4, 0.72);
@@ -3297,7 +3340,7 @@ export class Scene3D {
         rig.glbInstance.getRightHandPosIn(rig.body, rig.customWeaponMount.position);
       }
       const isZeusStatuePose = form.family === 'thunder' && (f.zeusDomainFrames ?? 0) > 0 && !f.zeusDomainFreeMove;
-      const isA3CenterCleave = f.state === 'attack' && f.activeSkill === 'A3';
+      const isA3CenterCleave = f.state === 'attack' && (f.activeSkill === 'A3' || f.activeSkill === 'FIN_GAMMA');
       if (rig.customWeapon) {
         for (const ap of rig.customWeapon.animatedParts) {
           ap.rotation.z += actorDt * (form.tier === 2 ? 5.2 : 3.6);
