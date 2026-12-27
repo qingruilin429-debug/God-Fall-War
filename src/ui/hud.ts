@@ -789,13 +789,13 @@ export class Hud {
         }).sort((a, b) => b[1] - a[1])[0]?.[0] || 'fire');
       const nextFamily = famNames[bestFam] ?? '普罗米修斯(火)';
       const pills: string[] = [];
+      const isKb = this.activeDevice === 'keyboard';
       if (player.comboCount > 1) pills.push(`<span class="pill" style="color:#fde047">${player.comboCount} 连击</span>`);
       if (player.comboInputQueue && player.comboInputQueue.length > 0) {
         const qText = player.comboInputQueue.map((b) => (isKb ? (KB_LABEL[b] ?? b) : b)).join(' → ');
         pills.push(`<span class="pill counter">预输入: ${qText}</span>`);
       }
       if (player.counterWindow > 0) pills.push(`<span class="pill counter">反打强化激活 (${(player.counterWindow / 60).toFixed(1)}s)</span>`);
-      const isKb = this.activeDevice === 'keyboard';
       const evoKey = isKb ? 'Q' : 'L3';
       const resetKey = isKb ? 'F' : 'R3';
       const ultKey = isKb ? 'R' : 'RT';
