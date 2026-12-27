@@ -270,6 +270,10 @@ export interface Projectile {
   isSpear?: boolean;
   /** Initial direction lock for straight Thunder T1 lightning beam path. */
   beamLength?: number;
+  /** True for Zeus X weapon-anchored Y-shaped laser pillar (NOT a flying projectile!). */
+  isLaserBeam?: boolean;
+  beamYaw?: number;
+  hitIds?: string[];
 }
 
 export interface FighterState {

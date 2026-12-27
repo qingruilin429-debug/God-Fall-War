@@ -2127,15 +2127,44 @@ export class GameEngine {
     const speed = isChain ? Math.max(baseSpeed, 22.5) : baseSpeed;
 
     // V2 Eight-Role Distinct Ranged Attacks:
+    // Thunder X = WEAPON-ANCHORED Y-SHAPED LASER LIGHTNING PILLAR (NOT a flying projectile!)
+    if (form.family === 'thunder') {
+      const beamLen = form.tier >= 2 ? 13.5 : 9.8;
+      this.projectiles.push({
+        id: this.nextProjId++,
+        ownerId: f.id,
+        team: f.team,
+        x: f.x + fx * 0.95,
+        y: f.y + 1.35,
+        z: f.z + fz * 0.95,
+        vx: fx,
+        vz: fz,
+        radius: form.tier >= 2 ? 1.15 : 0.78,
+        damage: Math.round(def.damage * form.damageMult),
+        hitstun: form.tier >= 2 ? 120 : def.hitstun,
+        launches: def.isCounter,
+        life: form.tier >= 2 ? 32 : 26,
+        colorHex: form.tier >= 2 ? 0xfef9c3 : 0x38bdf8,
+        family: 'thunder',
+        tier: form.tier,
+        style: 'volley',
+        chainJump: form.tier >= 2,
+        beamLength: beamLen,
+        isLaserBeam: true,
+        beamYaw: f.yaw,
+        hitIds: [],
+      });
+      return;
+    }
+
     // Fire T1 = giant high-dmg fireball; Fire T2 = 3 fireballs in a fan!
-    // Thunder T1 = straight locked lightning beam; Thunder T2 = homing chain-jump lightning (2s stun)!
     // Water = red-flash impaling trident spear (1.5s stun + T2 auto-followup kick & cleave)!
     let angles: number[] = [0];
     if (form.family === 'fire') {
       angles = form.tier >= 2 ? [-0.28, 0, 0.28] : [0];
     } else if (style === 'volley' && form.family === 'mortal') {
       angles = isChain ? [-0.14, 0.14] : [0];
-    } else if (isChain && form.family !== 'water' && form.family !== 'thunder') {
+    } else if (isChain && form.family !== 'water') {
       angles = [-0.16, 0.16];
     }
 
@@ -2157,15 +2186,14 @@ export class GameEngine {
         damage: Math.round(def.damage * form.damageMult * (form.family === 'fire' && form.tier < 2 ? 1.28 : angles.length > 1 ? 0.72 : 1.0)),
         hitstun: form.family === 'water' ? 90 : def.hitstun,
         launches: def.isCounter || (style === 'meteor' && !isChain && form.tier < 2),
-        life: form.family === 'thunder' ? 42 : isChain ? 50 : 95,
+        life: isChain ? 50 : 95,
         colorHex: form.tier > 0 ? form.accentHex : isChain ? 0xfde047 : def.colorHex,
         family: form.family,
         tier: form.tier,
         style,
-        homing: form.family === 'thunder' && form.tier >= 2,
-        chainJump: form.family === 'thunder' && form.tier >= 2,
+        homing: false,
+        chainJump: false,
         isSpear: form.family === 'water',
-        beamLength: form.family === 'thunder' ? 1.6 : undefined,
       });
     }
   }
@@ -2174,33 +2202,75 @@ export class GameEngine {
     for (let i = this.projectiles.length - 1; i >= 0; i--) {
       const p = this.projectiles[i];
       p.life--;
-      // Homing steering for Witch B purple-white orbs & Thunder T2 lightning!
-      if (p.homing) {
-        const enemies = this.fighters.filter((e) => e.team !== p.team && e.state !== 'ko');
-        if (enemies.length > 0) {
-          enemies.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
-          const tgt = enemies[0];
-          const spd = Math.hypot(p.vx, p.vz) || BASE_MOVE_SPEED * 2;
-          const tdx = tgt.x - p.x;
-          const tdz = tgt.z - p.z;
-          const td = Math.hypot(tdx, tdz) || 1;
-          const steer = p.family === 'thunder' ? 0.22 : 0.14;
-          const nx = p.vx / spd + (tdx / td) * steer;
-          const nz = p.vz / spd + (tdz / td) * steer;
-          const nlen = Math.hypot(nx, nz) || 1;
-          p.vx = (nx / nlen) * spd;
-          p.vz = (nz / nlen) * spd;
+      if (p.isLaserBeam) {
+        // Keep laser origin anchored live to caster's weapon position along cast yaw!
+        const owner = this.getFighter(p.ownerId);
+        const yaw = p.beamYaw ?? Math.atan2(p.vx, p.vz);
+        const lfx = Math.sin(yaw);
+        const lfz = Math.cos(yaw);
+        p.vx = lfx;
+        p.vz = lfz;
+        if (owner) {
+          p.x = owner.x + lfx * 0.95;
+          p.y = owner.y + 1.35;
+          p.z = owner.z + lfz * 0.95;
         }
+      } else {
+        // Homing steering for Witch B purple-white orbs!
+        if (p.homing) {
+          const enemies = this.fighters.filter((e) => e.team !== p.team && e.state !== 'ko');
+          if (enemies.length > 0) {
+            enemies.sort((a, b) => Math.hypot(a.x - p.x, a.z - p.z) - Math.hypot(b.x - p.x, b.z - p.z));
+            const tgt = enemies[0];
+            const spd = Math.hypot(p.vx, p.vz) || BASE_MOVE_SPEED * 2;
+            const tdx = tgt.x - p.x;
+            const tdz = tgt.z - p.z;
+            const td = Math.hypot(tdx, tdz) || 1;
+            const steer = 0.14;
+            const nx = p.vx / spd + (tdx / td) * steer;
+            const nz = p.vz / spd + (tdz / td) * steer;
+            const nlen = Math.hypot(nx, nz) || 1;
+            p.vx = (nx / nlen) * spd;
+            p.vz = (nz / nlen) * spd;
+          }
+        }
+        p.x += p.vx * FIXED_DT;
+        p.z += p.vz * FIXED_DT;
       }
-      p.x += p.vx * FIXED_DT;
-      p.z += p.vz * FIXED_DT;
 
       let hit = false;
       let hitVictim: FighterState | null = null;
       for (const victim of this.fighters) {
         if (victim.team === p.team || victim.state === 'ko' || victim.invulnFrames > 0) continue;
-        const d = Math.hypot(victim.x - p.x, victim.z - p.z);
-        if (d <= p.radius + 0.65) {
+        if (p.isLaserBeam && p.hitIds?.includes(victim.id)) continue;
+        let inHitZone = false;
+        if (p.isLaserBeam) {
+          const len = p.beamLength ?? 9.8;
+          const lfx = p.vx;
+          const lfz = p.vz;
+          const lrx = -lfz;
+          const lrz = lfx;
+          const forkZ = len * 0.54;
+          const spread = (p.tier ?? 0) >= 2 ? 3.2 : 2.1;
+          const fxNode = p.x + lfx * forkZ;
+          const fzNode = p.z + lfz * forkZ;
+          const exL = p.x + lfx * len - lrx * spread;
+          const ezL = p.z + lfz * len - lrz * spread;
+          const exR = p.x + lfx * len + lrx * spread;
+          const ezR = p.z + lfz * len + lrz * spread;
+          const thrSq = (p.radius + 0.55) * (p.radius + 0.55);
+          inHitZone =
+            this.segSegDistClosest(p.x, 0, p.z, fxNode, 0, fzNode, victim.x, 0, victim.z, victim.x, 0, victim.z).distSq <= thrSq ||
+            this.segSegDistClosest(fxNode, 0, fzNode, exL, 0, ezL, victim.x, 0, victim.z, victim.x, 0, victim.z).distSq <= thrSq ||
+            this.segSegDistClosest(fxNode, 0, fzNode, exR, 0, ezR, victim.x, 0, victim.z, victim.x, 0, victim.z).distSq <= thrSq;
+        } else {
+          inHitZone = Math.hypot(victim.x - p.x, victim.z - p.z) <= p.radius + 0.65;
+        }
+        if (inHitZone) {
+          if (p.isLaserBeam) {
+            if (!p.hitIds) p.hitIds = [];
+            p.hitIds.push(victim.id);
+          }
           // Priority rule: 突进B (4) > 远程X (3), EXCEPT if the dash endpoint CANNOT reach any enemy!
           const isDashing =
             victim.state === 'attack' &&
@@ -2303,16 +2373,18 @@ export class GameEngine {
           this.maybeOpenEscapeQte(victim);
           this.emit({
             kind: 'projectile_hit',
-            x: p.x,
-            y: p.y,
-            z: p.z,
+            x: p.isLaserBeam ? victim.x : p.x,
+            y: p.isLaserBeam ? victim.y + 1.3 : p.y,
+            z: p.isLaserBeam ? victim.z : p.z,
             colorHex: p.colorHex,
             fighterId: p.ownerId,
             targetId: victim.id,
             text: `${p.damage}`,
-            scale: 1.25,
+            scale: p.isLaserBeam ? 1.65 : 1.25,
           });
-          hit = true;
+          if (!p.isLaserBeam) {
+            hit = true;
+          }
           hitVictim = victim;
           break;
         }

@@ -4191,12 +4191,13 @@ export class Scene3D {
             crossBlade.scale.setScalar(1.06);
             g.add(crossBlade);
           }
-        } else if (p.style === 'volley' || p.family === 'thunder') {
-          // Zeus X: UNMISTAKABLE Y-shaped horizontal crackling lightning pillar (NO ball/sphere!)
-          // Tier 2 is MUCH thicker, longer, and carries a glowing white-gold core + extra fork twigs!
-          const segLen = isT2 ? 1.75 : 1.25;
-          const coreR = isT2 ? 0.15 : 0.085;
-          const auraR = isT2 ? 0.3 : 0.16;
+        } else if (p.isLaserBeam || p.style === 'volley' || p.family === 'thunder') {
+          // Zeus X: FULL-LENGTH WEAPON-ANCHORED Y-SHAPED CRACKLING LIGHTNING LASER PILLAR (origin z = 0!)
+          const totalLen = p.beamLength ?? (isT2 ? 13.5 : 9.8);
+          const forkZ = totalLen * 0.54;
+          const forkSpread = isT2 ? 3.2 : 2.1;
+          const coreR = isT2 ? 0.16 : 0.085;
+          const auraR = isT2 ? 0.36 : 0.2;
           const coreColor = isT2 ? 0xfef9c3 : 0xf0f9ff;
           const outerColor = isT2 ? 0x6366f1 : 0x38bdf8;
           const addBranch = (x1: number, z1: number, x2: number, z2: number, radiusScale = 1) => {
@@ -4208,15 +4209,15 @@ export class Scene3D {
             const yaw = Math.atan2(dx, dz);
             const core = new THREE.Mesh(
               new THREE.CylinderGeometry(coreR * radiusScale * 0.85, coreR * radiusScale, len, 6),
-              new THREE.MeshBasicMaterial({ color: coreColor }),
+              new THREE.MeshBasicMaterial({ color: coreColor, transparent: true, opacity: 0.98 }),
             );
             core.rotation.x = Math.PI / 2;
             const outer = new THREE.Mesh(
-              new THREE.CylinderGeometry(auraR * radiusScale * 0.88, auraR * radiusScale, len * 1.04, 8),
+              new THREE.CylinderGeometry(auraR * radiusScale * 0.88, auraR * radiusScale, len * 1.02, 8),
               new THREE.MeshBasicMaterial({
                 color: outerColor,
                 transparent: true,
-                opacity: 0.65,
+                opacity: 0.68,
                 blending: THREE.AdditiveBlending,
                 depthWrite: false,
               }),
@@ -4228,18 +4229,22 @@ export class Scene3D {
             branch.add(core, outer);
             g!.add(branch);
           };
-          // Rear main trunk -> central fork node
-          addBranch(0, -segLen * 1.05, 0, 0, 1.1);
-          // Front Y-split arms!
-          const forkSpread = isT2 ? 0.88 : 0.58;
-          const forkLen = segLen * 1.1;
-          addBranch(0, 0, -forkSpread, forkLen, 0.92);
-          addBranch(0, 0, forkSpread, forkLen, 0.92);
+          // Bright origin muzzle core right at the weapon tip (z = 0)
+          const muzzle = new THREE.Mesh(
+            new THREE.SphereGeometry(isT2 ? 0.42 : 0.26, 12, 10),
+            new THREE.MeshBasicMaterial({ color: coreColor, transparent: true, opacity: 0.95, blending: THREE.AdditiveBlending, depthWrite: false }),
+          );
+          g.add(muzzle);
+          // Main straight laser trunk starting at weapon tip (z = 0 -> forkZ)
+          addBranch(0, 0, 0, forkZ, 1.15);
+          // Split forward into bold symmetrical Y-arms!
+          addBranch(0, forkZ, -forkSpread, totalLen, 0.96);
+          addBranch(0, forkZ, forkSpread, totalLen, 0.96);
           if (isT2) {
-            // Extra secondary crackling fork twigs on T2 lightning pillar!
-            addBranch(-forkSpread * 0.55, forkLen * 0.55, -forkSpread * 1.25, forkLen * 0.88, 0.55);
-            addBranch(forkSpread * 0.55, forkLen * 0.55, forkSpread * 1.25, forkLen * 0.88, 0.55);
-            addBranch(0, -segLen * 0.3, 0, forkLen * 0.68, 0.6);
+            // Secondary roaring fork twigs & central spear core on T2!
+            addBranch(-forkSpread * 0.55, forkZ + (totalLen - forkZ) * 0.52, -forkSpread * 1.38, totalLen * 0.96, 0.55);
+            addBranch(forkSpread * 0.55, forkZ + (totalLen - forkZ) * 0.52, forkSpread * 1.38, totalLen * 0.96, 0.55);
+            addBranch(0, forkZ * 0.6, 0, totalLen * 0.88, 0.6);
           }
         } else if (p.style === 'wave' || p.family === 'water') {
           // Poseidon: sweeping layered hydro crescent blade (T2 = double-crest stormbreaker wave!)
@@ -4336,8 +4341,27 @@ export class Scene3D {
         this.scene.add(g);
         this.projMeshes.set(p.id, g);
       }
-      g.position.set(p.x, p.y, p.z);
-      g.rotation.y = Math.atan2(p.vx, p.vz);
+      if (p.isLaserBeam) {
+        // Snap laser origin LIVE onto the caster's weapon tip!
+        const ownerRig = this.rigs.get(p.ownerId);
+        if (ownerRig?.customWeaponMount) {
+          const tip = new THREE.Vector3(0, 0, ownerRig.weaponTipLocalZ * 0.88);
+          ownerRig.customWeaponMount.localToWorld(tip);
+          g.position.copy(tip);
+        } else {
+          g.position.set(p.x, p.y, p.z);
+        }
+        g.rotation.y = p.beamYaw ?? Math.atan2(p.vx, p.vz);
+        const fade = Math.max(0.15, Math.min(1, p.life / 12));
+        const jitter = 0.88 + Math.sin(this.clock * 78 + p.id) * 0.22;
+        g.scale.set(jitter * fade, jitter * fade, 1);
+        if (Math.random() < 0.72) {
+          this.spawnArmorSparks(g.position.x, g.position.y, g.position.z, (p.tier ?? 0) >= 2 ? 0xfef08a : 0x7dd3fc, 4, 1.0);
+        }
+      } else {
+        g.position.set(p.x, p.y, p.z);
+        g.rotation.y = Math.atan2(p.vx, p.vz);
+      }
       if (p.isWaterDragon && Array.isArray(g.userData.dragonSegs)) {
         const segs = g.userData.dragonSegs as THREE.Group[];
         for (let i = 0; i < segs.length; i++) {
