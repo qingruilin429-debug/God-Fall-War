@@ -3143,7 +3143,7 @@ export class Scene3D {
           }
           if (isDashSkill) {
             this.spawnBurst(f.x - fx * 0.4, f.y + 1.1, f.z - fz * 0.4, slashColor, 18, 1.25);
-            if (f.isPlayerControlled) this.fovPunch = Math.max(this.fovPunch, 5.4);
+            if (f.isPlayerControlled && !f.inComboChain) this.fovPunch = Math.max(this.fovPunch, 3.8);
           }
           // Unique combo-route signature FX on chained steps!
           if (f.inComboChain && f.routeId) {
@@ -3968,9 +3968,10 @@ export class Scene3D {
 
     // Hard safety clamp so even rapid pans / shake / transform close-ups never clip outside hangar blast walls!
     this.clampCameraInsideHangar(this.camPos);
-    const activeShake = shake > 0.025 ? shake : 0;
-    const sx = (Math.random() - 0.5) * activeShake;
-    const sy = (Math.random() - 0.5) * activeShake;
+    // Smooth damped harmonic shake (eliminates harsh random jitter / choppy FPS feel during fast combos!)
+    const activeShake = shake > 0.05 ? Math.min(0.45, shake) : 0;
+    const sx = Math.sin(this.clock * 54) * activeShake * 0.48;
+    const sy = Math.cos(this.clock * 46) * activeShake * 0.28;
     this.camera.position.set(this.camPos.x + sx, this.camPos.y + sy, this.camPos.z);
     this.camera.lookAt(this.camLook);
 

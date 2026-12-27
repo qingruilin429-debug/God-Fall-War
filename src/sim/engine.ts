@@ -2696,14 +2696,32 @@ export class GameEngine {
       });
     }
 
-    // Hitstop & screen shake + brake attacker's forward lunge on hit so blade connects cleanly without overlapping!
+    // Smooth silky combo flow: skip stop-start hitstop & harsh shake on mid-combo filler hits!
+    // Save chunky freeze-frames & big shake strictly for finishers, ultimates, and standalone heavies.
     const isHeavy = def.isFinisher || def.isCounter || def.launches || def.id === 'A3';
     const isUltHit = def.id.startsWith('S4_');
-    const tierBoost = aForm.tier === 2 ? 2 : aForm.tier === 1 ? 1 : 0;
-    this.hitstopFrames = isUltHit ? 9 : def.isFinisher ? 7 + tierBoost : isHeavy ? 5 + tierBoost : 3 + Math.min(1, tierBoost);
+    const isMidCombo = attacker.inComboChain && !def.isFinisher && !isUltHit;
+    const tierBoost = aForm.tier === 2 ? 1 : 0;
+    this.hitstopFrames = isMidCombo
+      ? 0
+      : isUltHit
+        ? 7
+        : def.isFinisher
+          ? 5 + tierBoost
+          : isHeavy
+            ? 3
+            : 1;
     this.shake = Math.max(
       this.shake,
-      isUltHit ? 0.56 : def.isFinisher ? 0.36 + tierBoost * 0.08 : isHeavy ? 0.25 + tierBoost * 0.07 : 0.16 + tierBoost * 0.06,
+      isMidCombo
+        ? 0.06
+        : isUltHit
+          ? 0.42
+          : def.isFinisher
+            ? 0.26 + tierBoost * 0.06
+            : isHeavy
+              ? 0.16
+              : 0.08,
     );
     attacker.vx *= 0.25;
     attacker.vz *= 0.25;
