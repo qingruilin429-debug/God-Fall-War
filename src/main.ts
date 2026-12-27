@@ -99,6 +99,12 @@ const hud = new Hud(hudRoot, {
   onOnlineKickSlot: (slotId) => {
     if (isOnlineHost) online.kickSlot(slotId);
   },
+  onOnlineClaimHost: () => {
+    online.claimHost();
+  },
+  onOnlineTransferHost: (token) => {
+    if (isOnlineHost) online.transferHost(token);
+  },
   getKeyBindings: () => input.getBindings(),
   onSetKeyBinding: (action, code) => {
     input.setBinding(action, code);

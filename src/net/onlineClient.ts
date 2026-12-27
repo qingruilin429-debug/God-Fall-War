@@ -159,6 +159,14 @@ export class OnlineClient {
     this.send({ type: 'leave_slot' });
   }
 
+  public claimHost(): void {
+    this.send({ type: 'claim_host' });
+  }
+
+  public transferHost(token: string): void {
+    this.send({ type: 'transfer_host', token });
+  }
+
   public kickSlot(slotId: string): void {
     this.send({ type: 'kick_slot', slotId });
   }

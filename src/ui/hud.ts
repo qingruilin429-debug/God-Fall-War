@@ -40,6 +40,8 @@ export interface HudCallbacks {
   onOnlineSetMode: (mode: '1v1' | '2v2') => void;
   onOnlineSpectate: () => void;
   onOnlineKickSlot: (slotId: string) => void;
+  onOnlineClaimHost: () => void;
+  onOnlineTransferHost: (token: string) => void;
   onOnlineStart: () => void;
   onOnlineRestart: () => void;
   onOnlineReturnLobby: () => void;
@@ -703,7 +705,9 @@ export class Hud {
                 ? `<button class="btn" data-lobby="spectate" title="下场去观众席">去观战</button>`
                 : isHost && s.online === false
                   ? `<button class="btn" data-slot-kick="${s.slotId}">移除</button>`
-                  : `<span style="color:#38bdf8">${s.online === false ? '重连中' : '玩家'}</span>`
+                  : isHost && s.token && s.online !== false
+                    ? `<button class="btn" data-host-give="${s.token}" title="将房主权限转让给该玩家">设为房主</button>`
+                    : `<span style="color:#38bdf8">${s.online === false ? '重连中' : '玩家'}</span>`
               : s.kind === 'bot'
                 ? isHost
                   ? `<span style="display:flex;gap:4px">
@@ -776,7 +780,8 @@ export class Hud {
           ${
             room
               ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
-                  <span style="color:#fde047">${isHost ? '你是房主' : '等待房主开始'}</span>
+                  <span style="color:#fde047">${isHost ? '你是房主' : room.hostId ? '等待房主开始' : '房主离线'}</span>
+                  ${!isHost && !room.hostId ? `<button class="btn active" data-lobby="claim-host">成为房主</button>` : ''}
                   <span style="color:#94a3b8;margin-left:6px">赛制:</span>
                   <button class="btn ${room.mode === '1v1' ? 'active' : ''}" data-online-mode="1v1" ${isHost ? '' : 'disabled'}>1v1</button>
                   <button class="btn ${room.mode === '2v2' ? 'active' : ''}" data-online-mode="2v2" ${isHost ? '' : 'disabled'}>2v2</button>
@@ -919,6 +924,15 @@ export class Hud {
     });
     this.lobbyOverlay.querySelector('[data-lobby="keys"]')?.addEventListener('click', () => {
       this.openKeySettings();
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="claim-host"]')?.addEventListener('click', () => {
+      this.cb.onOnlineClaimHost();
+    });
+    this.lobbyOverlay.querySelectorAll('[data-host-give]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const tok = el.getAttribute('data-host-give');
+        if (tok) this.cb.onOnlineTransferHost(tok);
+      });
     });
     this.lobbyOverlay.querySelectorAll('[data-slot-kick]').forEach((el) => {
       el.addEventListener('click', () => {
