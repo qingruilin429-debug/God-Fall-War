@@ -608,6 +608,18 @@ export class GameEngine {
     if (f.parryFrames > 0) f.parryFrames--;
     if (f.bondCooldown > 0) f.bondCooldown--;
     if (f.lastActionTimer > 0) f.lastActionTimer--;
+    if (f.state === 'hitstun' || f.state === 'launch' || f.state === 'knockdown' || f.state === 'transform') {
+      f.comboInputQueue = [];
+      f.comboInputTimer = 0;
+    } else if (f.comboInputTimer && f.comboInputTimer > 0) {
+      f.comboInputTimer--;
+      if (f.comboInputTimer === 0) f.comboInputQueue = [];
+    }
+    if (inp.pressLT && (f.state === 'attack' || f.state === 'recovery' || f.state === 'dodge')) {
+      f.comboInputQueue = [];
+      f.comboInputTimer = 0;
+    }
+
     if ((f.redFlashFrames ?? 0) > 0) f.redFlashFrames!--;
     if (f.thunderCharge) {
       f.thunderCharge.frame = Math.min(f.thunderCharge.maxFrames, f.thunderCharge.frame + 1);
@@ -1079,7 +1091,11 @@ export class GameEngine {
           f.stateFrame = 0;
         } else if (f.stateFrame >= 7 && f.counterWindow > 0) {
           // Allow instant cancel out of perfect dodge into counter skill dial!
-          this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true);
+          if (!this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true)) {
+            this.bufferComboInput(f, inp);
+          }
+        } else {
+          this.bufferComboInput(f, inp);
         }
         return;
 
@@ -1103,6 +1119,7 @@ export class GameEngine {
             return;
           }
         }
+        this.bufferComboInput(f, inp);
         if (f.stateFrame >= f.stateDuration) {
           f.state = 'idle';
           f.stateFrame = 0;
@@ -1228,6 +1245,20 @@ export class GameEngine {
     return matchRouteCandidates([...prevHist, skillId], f.evoTier >= 2) !== null;
   }
 
+  private bufferComboInput(f: FighterState, inp: PlayerInput): void {
+    const pushQ = (b: 'A' | 'X' | 'Y' | 'B') => {
+      if (!f.comboInputQueue) f.comboInputQueue = [];
+      if (f.comboInputQueue.length < 8) {
+        f.comboInputQueue.push(b);
+        f.comboInputTimer = 96; // 1.6s rolling window reset on each queued button!
+      }
+    };
+    if (inp.pressA) pushQ('A');
+    if (inp.pressX) pushQ('X');
+    if (inp.pressY) pushQ('Y');
+    if (inp.pressB) pushQ('B');
+  }
+
   private handleCombatInputs(
     f: FighterState,
     inp: PlayerInput,
@@ -1240,9 +1271,25 @@ export class GameEngine {
     const dirMod = this.getDirMod(inp.moveX, inp.moveY);
     const isCounter = f.counterWindow > 0;
 
+    // Pull next button from the 8-key pre-input combo queue when no fresh button is pressed on this exact frame!
+    let effInp = inp;
+    let fromQueue = false;
+    if (!inp.pressA && !inp.pressX && !inp.pressY && !inp.pressB && f.comboInputQueue && f.comboInputQueue.length > 0) {
+      const nextBtn = f.comboInputQueue.shift()!;
+      f.comboInputTimer = f.comboInputQueue.length > 0 ? 96 : 0;
+      effInp = {
+        ...inp,
+        pressA: nextBtn === 'A',
+        pressX: nextBtn === 'X',
+        pressY: nextBtn === 'Y',
+        pressB: nextBtn === 'B',
+      };
+      fromQueue = true;
+    }
+
     // 1. Direct skill buttons: per-deity built-in CD when standalone, IGNORED when continuing a combo route!
     // Witch exception: S1 summons a shadow clone (HP 20); unavailable while alive, 20s CD starts AFTER death!
-    if (inp.pressX) {
+    if (effInp.pressX) {
       const isWitchSummon = FORMS[f.form].family === 'witch';
       if (isWitchSummon && this.getLivingClone(f.id)) {
         this.setLabel(f, '复制体在场中 (击杀后进入20s CD)');
@@ -1259,10 +1306,10 @@ export class GameEngine {
       if (!isWitchSummon) {
         f.skill1Cooldown = resolveSkillDef('S1_RANGED', f.form).cooldownFrames ?? SKILL_COOLDOWN_FRAMES;
       }
-      this.startAttack(f, isCounter ? 'C1_RANGED' : 'S1_RANGED', dirMod, isCancelWindow);
+      this.startAttack(f, isCounter ? 'C1_RANGED' : 'S1_RANGED', dirMod, isCancelWindow || fromQueue);
       return true;
     }
-    if (inp.pressY) {
+    if (effInp.pressY) {
       const bypassCd = isCounter || this.wouldContinueComboRoute(f, 'S2_PARRY');
       if (f.skill2Cooldown > 0 && !bypassCd) {
         this.setLabel(f, `技2冷却中 (${(f.skill2Cooldown / 60).toFixed(1)}s)`);
@@ -1271,10 +1318,10 @@ export class GameEngine {
       }
       if (isCounter) f.counterWindow = 0;
       f.skill2Cooldown = 0; // Y parry has NO cooldown!
-      this.startAttack(f, isCounter ? 'C2_PARRY' : 'S2_PARRY', dirMod, isCancelWindow);
+      this.startAttack(f, isCounter ? 'C2_PARRY' : 'S2_PARRY', dirMod, isCancelWindow || fromQueue);
       return true;
     }
-    if (inp.pressB) {
+    if (effInp.pressB) {
       const dragonFreeDash = (f.dragonFormFrames ?? 0) > 0 && FORMS[f.form].family === 'water';
       const bypassCd = dragonFreeDash || isCounter || this.wouldContinueComboRoute(f, 'S3_DASH');
       if (f.skill3Cooldown > 0 && !bypassCd) {
@@ -1286,12 +1333,12 @@ export class GameEngine {
       if (!dragonFreeDash) {
         f.skill3Cooldown = resolveSkillDef('S3_DASH', f.form).cooldownFrames ?? DASH_COOLDOWN_FRAMES;
       }
-      this.startAttack(f, isCounter ? 'C3_DASH' : 'S3_DASH', dirMod, isCancelWindow);
+      this.startAttack(f, isCounter ? 'C3_DASH' : 'S3_DASH', dirMod, isCancelWindow || fromQueue);
       return true;
     }
 
     // 2. Single normal attack button A (3-hit chain A1 -> A2 -> A3, stage remembered for 3.0s = 180f!)
-    if (inp.pressA) {
+    if (effInp.pressA) {
       const nextStep = f.aChainTimer > 0 && f.aChainStep < 3 ? f.aChainStep + 1 : 1;
       const skillId: SkillId = nextStep === 1 ? 'A1' : nextStep === 2 ? 'A2' : 'A3';
       f.aChainStep = nextStep;
@@ -1410,13 +1457,16 @@ export class GameEngine {
       !inComboChain &&
       form.family === 'thunder' &&
       (skillId === 'S1_RANGED' || skillId === 'C1_RANGED' || skillId === 'S3_DASH' || skillId === 'C3_DASH');
-    // Fast snappy Water vs weighty Fire/Thunder; inside combo routes, skills launch near-instantly (6f) to hold hitstun!
+    // Fast snappy Water vs weighty Fire/Thunder; inside combo routes, steps fire swiftly (4f startup, crisp 0.84x active)!
     const startup = isThunderChargeMove
       ? 90
       : inComboChain && !isNormalMove
-        ? 6
-        : Math.max(isNormalMove ? 4 : 10, Math.round(def.startup / speedMult));
-    const active = Math.max(isNormalMove ? 9 : 13, Math.round(def.active / speedMult));
+        ? 4
+        : inComboChain
+          ? Math.max(4, Math.round(def.startup / speedMult) - 2)
+          : Math.max(isNormalMove ? 4 : 10, Math.round(def.startup / speedMult));
+    const rawActive = Math.max(isNormalMove ? 9 : 13, Math.round(def.active / speedMult));
+    const active = inComboChain ? Math.max(8, Math.round(rawActive * 0.84)) : rawActive;
 
     f.state = 'attack';
     f.stateFrame = 0;
@@ -1842,14 +1892,14 @@ export class GameEngine {
 
     const cancelReadyFrame =
       f.activeSkill === 'A1'
-        ? startup + Math.floor(active * 0.52)
+        ? startup + Math.floor(active * 0.46)
         : f.activeSkill === 'A2'
-          ? startup + Math.floor(active * 0.62)
+          ? startup + Math.floor(active * 0.56)
           : isNormal
-            ? startup + Math.floor(active * 0.72)
+            ? startup + Math.floor(active * 0.68)
             : f.inComboChain
-              ? startup + Math.floor(active * 0.4)
-              : startup + Math.floor(active * 0.5);
+              ? startup + Math.floor(active * 0.34)
+              : startup + Math.floor(active * 0.46);
     if (
       ((hitConfirmed && (!isNormal || f.stateFrame >= cancelReadyFrame)) || projLaunched || f.stateFrame >= cancelReadyFrame) &&
       f.lastMoveWasOnRoute &&
@@ -1859,6 +1909,7 @@ export class GameEngine {
         return;
       }
     }
+    this.bufferComboInput(f, inp);
 
     // Water Dragon Form: ALL skills exit with ZERO recovery lag!
     const dragonNoLag = (f.dragonFormFrames ?? 0) > 0 && form.family === 'water';

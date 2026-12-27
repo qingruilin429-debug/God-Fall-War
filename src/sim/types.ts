@@ -326,6 +326,9 @@ export interface FighterState {
   aChainTimer: number;
   seqBuffer: SequenceButton[];
   seqTimer: number;
+  /** Fighting-game combo pre-input queue (holds up to 8 buttons so an entire 6-key route can be dialed ahead!). */
+  comboInputQueue?: FaceButton[];
+  comboInputTimer?: number;
 
   // Combo route progress
   routeId: ComboRouteId | null;
