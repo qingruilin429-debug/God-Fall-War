@@ -642,6 +642,15 @@ export class GameEngine {
         this.setLabel(f, '复制体恢复原态');
       }
     }
+    // Safety invariant: if a clone's owner switches away from Witch, dismiss the clone immediately!
+    if (f.isClone && f.hp > 0 && f.ownerId) {
+      const owner = this.getFighter(f.ownerId);
+      if (!owner || owner.hp <= 0 || FORMS[owner.form].family !== 'witch') {
+        f.hp = 0;
+        f.state = 'ko';
+        f.stateFrame = 0;
+      }
+    }
     // Thunder B: 1.0s red-eye leap -> instant teleport drop strike in front of target!
     if (f.pendingJumpStrike) {
       f.pendingJumpStrike.timer--;
@@ -2370,7 +2379,16 @@ export class GameEngine {
     const aForm = FORMS[attacker.form];
     const vForm = FORMS[victim.form];
 
-    const damage = Math.round(def.damage * aForm.damageMult * (attacker.lastMoveWasOnRoute ? 1.0 : 0.85));
+    const isWaterDragonNormal =
+      (attacker.dragonFormFrames ?? 0) > 0 &&
+      aForm.family === 'water' &&
+      (def.id === 'A1' || def.id === 'A2' || def.id === 'A3');
+    const damage = Math.round(
+      def.damage *
+        aForm.damageMult *
+        (attacker.lastMoveWasOnRoute ? 1.0 : 0.85) *
+        (isWaterDragonNormal ? 3.0 : 1.0),
+    );
     // Shield absorbs damage first (from 2v2 same-deity bond)
     let remaining = damage;
     if (victim.shieldHp > 0) {
@@ -2381,9 +2399,33 @@ export class GameEngine {
     victim.hp = Math.max(0, victim.hp - remaining);
     victim.flashFrames = 8;
 
-    // Fire deity Prometheus applies burn!
-    if (aForm.family === 'fire' && (def.isFinisher || def.isCounter || def.sequence)) {
-      victim.burnFrames = aForm.tier >= 2 ? 210 : 150;
+    // Fire deity Prometheus applies burn (T2 applies burn on EVERY normal attack A1/A2/A3 too!)
+    if (
+      aForm.family === 'fire' &&
+      (def.isFinisher || def.isCounter || def.sequence || (aForm.tier >= 2 && (def.id === 'A1' || def.id === 'A2' || def.id === 'A3')))
+    ) {
+      victim.burnFrames = Math.max(victim.burnFrames, aForm.tier >= 2 ? 210 : 150);
+    }
+
+    // Tier-2 Awakened Normal Attack Elemental Traits!
+    if (aForm.tier >= 2 && (def.id === 'A1' || def.id === 'A2' || def.id === 'A3')) {
+      if (aForm.family === 'fire') {
+        this.emit({ kind: 'burn_tick', x: victim.x, y: victim.y + 1.55, z: victim.z, colorHex: 0xf97316, text: '炎灼!' });
+      } else if (aForm.family === 'thunder') {
+        // Chain lightning jumps to nearby enemy (or discharges arc off victim in 1v1!)
+        const others = this.fighters.filter(
+          (o) => o.id !== victim.id && o.team !== attacker.team && o.state !== 'ko' && Math.hypot(o.x - victim.x, o.z - victim.z) <= 5.2,
+        );
+        if (others.length > 0) {
+          for (const tgt of others) {
+            tgt.hp = Math.max(0, tgt.hp - 6);
+            tgt.flashFrames = 6;
+            this.emit({ kind: 'thunder_hazard', x: tgt.x, y: tgt.y + 1.4, z: tgt.z, colorHex: 0x7dd3fc, fighterId: attacker.id, text: '连锁雷-6', scale: 1.05 });
+          }
+        } else {
+          this.emit({ kind: 'thunder_hazard', x: victim.x, y: victim.y + 1.5, z: victim.z, colorHex: 0xe0f2fe, fighterId: attacker.id, text: '雷链!', scale: 0.9 });
+        }
+      }
     }
 
     // Grant deferred combo-route evolution reward ONLY when hit actually connects!
@@ -2607,12 +2649,33 @@ export class GameEngine {
                 : attacker.comboCount % 2 === 0
                   ? 'light_r'
                   : 'light_l';
-      this.setHitReaction(victim, reactKind, attacker.x, attacker.z);
+      // Water T2 & Witch T2 A3: elemental stream blasts & spins enemy around to face the OPPOSITE direction!
+      const isReverseStreamA3 = isA3Hit && aForm.tier >= 2 && (aForm.family === 'water' || aForm.family === 'witch');
+      if (isReverseStreamA3) {
+        victim.yaw = normalizeAngle(victim.yaw + Math.PI);
+        victim.hitReact = 'stagger_fwd';
+        victim.hitDirX = 0;
+        victim.hitDirZ = -1;
+        this.emit({
+          kind: aForm.family === 'water' ? 'water_blink' : 'witch_summon',
+          x: victim.x,
+          y: victim.y + 1.35,
+          z: victim.z,
+          colorHex: aForm.family === 'water' ? 0x22d3ee : 0xc084fc,
+          fighterId: attacker.id,
+          text: aForm.family === 'water' ? '逆流冲转!' : '暗月逆流!',
+          scale: 1.35,
+        });
+      } else {
+        this.setHitReaction(victim, reactKind, attacker.x, attacker.z);
+      }
       const kbPower =
-        def.id === 'A3'
-          ? 18.5
-          : def.id === 'A1' || def.id === 'A2'
-            ? def.knockback * 3.0
+        isReverseStreamA3
+          ? 21.5
+          : def.id === 'A3'
+            ? 18.5
+            : def.id === 'A1' || def.id === 'A2'
+              ? def.knockback * 3.0
             : def.knockback * 3.2;
       victim.vx = fx * kbPower * (1 - kbResist * 0.45);
       victim.vz = fz * kbPower * (1 - kbResist * 0.45);

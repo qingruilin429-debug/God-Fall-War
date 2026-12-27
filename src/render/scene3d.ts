@@ -3309,21 +3309,31 @@ export class Scene3D {
         });
         if (!rig.prevTipWorld) rig.prevTipWorld = tipW.clone();
         else rig.prevTipWorld.copy(tipW);
-        // Subtle elemental sparks/embers drifting off active weapons (zero glare!)
-        if ((f.state === 'attack' && Math.random() < 0.45) || (form.tier >= 1 && Math.random() < 0.14)) {
-          const tipLocal = new THREE.Vector3(0, 0, form.family === 'mortal' ? 0.7 : 0.92);
-          rig.customWeaponMount.localToWorld(tipLocal);
+        // Elemental effects crawling right along the LIVE 3D weapon blade (amplified intensely for Tier 2!)
+        const isBladeT2 = form.tier >= 2;
+        if (isBladeT2 || (f.state === 'attack' && Math.random() < 0.55) || (form.tier >= 1 && Math.random() < 0.16)) {
+          const sampleT = 0.22 + Math.random() * 0.78;
+          const bladePt = new THREE.Vector3(0, 0, rig.weaponTipLocalZ * sampleT);
+          rig.customWeaponMount.localToWorld(bladePt);
           const sparkCol =
             form.family === 'fire'
-              ? 0xf97316
+              ? Math.random() > 0.4 ? 0xf97316 : 0xfef08a
               : form.family === 'thunder'
-                ? 0x38bdf8
+                ? Math.random() > 0.35 ? 0x38bdf8 : 0xffffff
                 : form.family === 'water'
-                  ? 0x22d3ee
+                  ? Math.random() > 0.4 ? 0x22d3ee : 0xe0f2fe
                   : form.family === 'witch'
-                    ? 0xd946ef
+                    ? Math.random() > 0.4 ? 0xa855f7 : 0xf5d0fe
                     : 0x7dd3fc;
-          this.spawnBurst(tipLocal.x, tipLocal.y, tipLocal.z, sparkCol, 1, f.state === 'attack' ? 0.65 : 0.42);
+          if (isBladeT2 && form.family === 'thunder' && Math.random() < 0.45) {
+            const pA = new THREE.Vector3(0, 0, rig.weaponTipLocalZ * 0.15);
+            const pB = new THREE.Vector3((Math.random() - 0.5) * 0.16, (Math.random() - 0.5) * 0.16, rig.weaponTipLocalZ * 0.96);
+            rig.customWeaponMount.localToWorld(pA);
+            rig.customWeaponMount.localToWorld(pB);
+            this.spawnLightningBolt(pA.x, pA.y, pA.z, pB.x, pB.y, pB.z, Math.random() > 0.35 ? 0xe0f2fe : 0x38bdf8, 0.085);
+          } else if (isBladeT2 || Math.random() < 0.75) {
+            this.spawnBurst(bladePt.x, bladePt.y, bladePt.z, sparkCol, isBladeT2 ? 1 : 1, isBladeT2 ? 0.68 : 0.45);
+          }
         }
       }
 
@@ -4055,7 +4065,66 @@ export class Scene3D {
       if (!g) {
         g = new THREE.Group();
         const isT2 = (p.tier ?? 0) >= 2;
-        if (p.homing && p.breakable && p.family === 'witch') {
+        if (p.isWaterDragon) {
+          // Miniature Hanzo-inspired Eastern Water Dragon! (sculpted head + antlers + jaw + undulating 10-segment serpentine body!)
+          const bodyMat = new THREE.MeshBasicMaterial({
+            color: 0x0ea5e9,
+            transparent: true,
+            opacity: 0.78,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const coreMat = new THREE.MeshBasicMaterial({
+            color: 0xe0f2fe,
+            transparent: true,
+            opacity: 0.96,
+            blending: THREE.AdditiveBlending,
+            depthWrite: false,
+          });
+          const hornMat = new THREE.MeshBasicMaterial({ color: 0xfef08a });
+
+          const head = new THREE.Group();
+          const snout = new THREE.Mesh(new THREE.BoxGeometry(0.32, 0.2, 0.56), coreMat);
+          snout.position.z = 0.22;
+          const lowerJaw = new THREE.Mesh(new THREE.BoxGeometry(0.24, 0.08, 0.44), bodyMat);
+          lowerJaw.position.set(0, -0.14, 0.16);
+          lowerJaw.rotation.x = 0.28;
+          const brow = new THREE.Mesh(new THREE.BoxGeometry(0.38, 0.16, 0.28), bodyMat);
+          brow.position.set(0, 0.1, -0.02);
+          const eyeL = new THREE.Mesh(new THREE.SphereGeometry(0.05, 8, 8), new THREE.MeshBasicMaterial({ color: 0xffffff }));
+          eyeL.position.set(-0.14, 0.11, 0.12);
+          const eyeR = eyeL.clone();
+          eyeR.position.x = 0.14;
+          const antlerL = new THREE.Mesh(new THREE.ConeGeometry(0.04, 0.42, 5), hornMat);
+          antlerL.position.set(-0.16, 0.26, -0.16);
+          antlerL.rotation.set(-0.88, 0, 0.34);
+          const antlerR = antlerL.clone();
+          antlerR.position.x = 0.16;
+          antlerR.rotation.z = -0.34;
+          head.add(snout, lowerJaw, brow, eyeL, eyeR, antlerL, antlerR);
+          head.position.z = 0.52;
+          g.add(head);
+
+          const dragonSegs: THREE.Group[] = [];
+          const segCount = 10;
+          for (let s = 0; s < segCount; s++) {
+            const frac = s / (segCount - 1);
+            const seg = new THREE.Group();
+            const r = 0.19 * (1 - frac * 0.62);
+            const torso = new THREE.Mesh(new THREE.CylinderGeometry(r * 0.9, r, 0.26, 8), bodyMat);
+            torso.rotation.x = Math.PI / 2;
+            const spineCore = new THREE.Mesh(new THREE.SphereGeometry(r * 0.68, 8, 8), coreMat);
+            const dorsal = new THREE.Mesh(new THREE.ConeGeometry(r * 0.32, r * 1.45, 4), coreMat);
+            dorsal.position.y = r * 1.05;
+            dorsal.rotation.x = -0.45;
+            seg.add(torso, spineCore, dorsal);
+            seg.position.set(0, 0, 0.24 - s * 0.21);
+            g.add(seg);
+            dragonSegs.push(seg);
+          }
+          g.userData.dragonSegs = dragonSegs;
+          g.userData.dragonHead = head;
+        } else if (p.homing && p.breakable && p.family === 'witch') {
           // Witch B: unmistakable purple outer halo + crisp white core orb!
           const whiteCore = new THREE.Mesh(
             new THREE.SphereGeometry(p.radius * 0.52, 12, 10),
@@ -4123,37 +4192,54 @@ export class Scene3D {
             g.add(crossBlade);
           }
         } else if (p.style === 'volley' || p.family === 'thunder') {
-          // Zeus: jagged electric rail-javelin (T2 = triple-pronged plasma trident lance!)
-          const shaftLen = p.radius * (isT2 ? 3.6 : 2.8);
-          const spear = new THREE.Mesh(
-            new THREE.ConeGeometry(p.radius * 0.22, shaftLen, 4),
-            new THREE.MeshBasicMaterial({ color: 0xf0f9ff }),
-          );
-          spear.rotation.x = Math.PI / 2;
-          const aura = new THREE.Mesh(
-            new THREE.ConeGeometry(p.radius * 0.36, shaftLen * 1.12, 4),
-            new THREE.MeshBasicMaterial({
-              color: isT2 ? 0x6366f1 : 0x38bdf8,
-              transparent: true,
-              opacity: 0.78,
-              blending: THREE.AdditiveBlending,
-              depthWrite: false,
-            }),
-          );
-          aura.rotation.x = Math.PI / 2;
-          const barb = new THREE.Mesh(
-            new THREE.BoxGeometry(p.radius * 1.15, p.radius * 0.08, p.radius * 0.16),
-            new THREE.MeshBasicMaterial({ color: 0x7dd3fc }),
-          );
-          barb.position.z = -shaftLen * 0.1;
-          g.add(spear, aura, barb);
+          // Zeus X: UNMISTAKABLE Y-shaped horizontal crackling lightning pillar (NO ball/sphere!)
+          // Tier 2 is MUCH thicker, longer, and carries a glowing white-gold core + extra fork twigs!
+          const segLen = isT2 ? 1.75 : 1.25;
+          const coreR = isT2 ? 0.15 : 0.085;
+          const auraR = isT2 ? 0.3 : 0.16;
+          const coreColor = isT2 ? 0xfef9c3 : 0xf0f9ff;
+          const outerColor = isT2 ? 0x6366f1 : 0x38bdf8;
+          const addBranch = (x1: number, z1: number, x2: number, z2: number, radiusScale = 1) => {
+            const dx = x2 - x1;
+            const dz = z2 - z1;
+            const len = Math.hypot(dx, dz);
+            const mx = (x1 + x2) * 0.5;
+            const mz = (z1 + z2) * 0.5;
+            const yaw = Math.atan2(dx, dz);
+            const core = new THREE.Mesh(
+              new THREE.CylinderGeometry(coreR * radiusScale * 0.85, coreR * radiusScale, len, 6),
+              new THREE.MeshBasicMaterial({ color: coreColor }),
+            );
+            core.rotation.x = Math.PI / 2;
+            const outer = new THREE.Mesh(
+              new THREE.CylinderGeometry(auraR * radiusScale * 0.88, auraR * radiusScale, len * 1.04, 8),
+              new THREE.MeshBasicMaterial({
+                color: outerColor,
+                transparent: true,
+                opacity: 0.65,
+                blending: THREE.AdditiveBlending,
+                depthWrite: false,
+              }),
+            );
+            outer.rotation.x = Math.PI / 2;
+            const branch = new THREE.Group();
+            branch.position.set(mx, 0, mz);
+            branch.rotation.y = yaw;
+            branch.add(core, outer);
+            g!.add(branch);
+          };
+          // Rear main trunk -> central fork node
+          addBranch(0, -segLen * 1.05, 0, 0, 1.1);
+          // Front Y-split arms!
+          const forkSpread = isT2 ? 0.88 : 0.58;
+          const forkLen = segLen * 1.1;
+          addBranch(0, 0, -forkSpread, forkLen, 0.92);
+          addBranch(0, 0, forkSpread, forkLen, 0.92);
           if (isT2) {
-            const sideL = spear.clone();
-            sideL.scale.set(0.65, 0.72, 0.65);
-            sideL.position.set(-0.42, 0, -0.2);
-            const sideR = sideL.clone();
-            sideR.position.x = 0.42;
-            g.add(sideL, sideR);
+            // Extra secondary crackling fork twigs on T2 lightning pillar!
+            addBranch(-forkSpread * 0.55, forkLen * 0.55, -forkSpread * 1.25, forkLen * 0.88, 0.55);
+            addBranch(forkSpread * 0.55, forkLen * 0.55, forkSpread * 1.25, forkLen * 0.88, 0.55);
+            addBranch(0, -segLen * 0.3, 0, forkLen * 0.68, 0.6);
           }
         } else if (p.style === 'wave' || p.family === 'water') {
           // Poseidon: sweeping layered hydro crescent blade (T2 = double-crest stormbreaker wave!)
@@ -4252,7 +4338,21 @@ export class Scene3D {
       }
       g.position.set(p.x, p.y, p.z);
       g.rotation.y = Math.atan2(p.vx, p.vz);
-      if (p.family === 'witch') {
+      if (p.isWaterDragon && Array.isArray(g.userData.dragonSegs)) {
+        const segs = g.userData.dragonSegs as THREE.Group[];
+        for (let i = 0; i < segs.length; i++) {
+          const wave = Math.sin(this.clock * 18 - i * 0.72 + p.id);
+          const lift = Math.cos(this.clock * 12 - i * 0.55 + p.id);
+          segs[i].position.x = wave * (0.09 + i * 0.018);
+          segs[i].position.y = lift * 0.07;
+          segs[i].rotation.y = wave * 0.35;
+        }
+        const hd = g.userData.dragonHead as THREE.Group | undefined;
+        if (hd) {
+          hd.position.x = Math.sin(this.clock * 18 + 0.5 + p.id) * 0.08;
+          hd.rotation.y = Math.cos(this.clock * 18 + p.id) * 0.18;
+        }
+      } else if (p.family === 'witch') {
         g.rotation.z = Math.sin(this.clock * 16 + p.id) * 0.35;
       } else if (p.style === 'wave') {
         g.scale.setScalar(1 + Math.sin(this.clock * 14 + p.id) * 0.06);
