@@ -611,7 +611,7 @@ export class GameEngine {
     if (f.state === 'hitstun' || f.state === 'launch' || f.state === 'knockdown' || f.state === 'transform') {
       f.comboInputQueue = [];
       f.comboInputTimer = 0;
-    } else if (f.comboInputTimer && f.comboInputTimer > 0) {
+    } else if (!f.thunderCharge && f.comboInputTimer && f.comboInputTimer > 0) {
       f.comboInputTimer--;
       if (f.comboInputTimer === 0) f.comboInputQueue = [];
     }
@@ -1250,7 +1250,7 @@ export class GameEngine {
       if (!f.comboInputQueue) f.comboInputQueue = [];
       if (f.comboInputQueue.length < 8) {
         f.comboInputQueue.push(b);
-        f.comboInputTimer = 96; // 1.6s rolling window reset on each queued button!
+        f.comboInputTimer = 150; // 2.5s rolling window reset on each queued button!
       }
     };
     if (inp.pressA) pushQ('A');
@@ -1276,7 +1276,7 @@ export class GameEngine {
     let fromQueue = false;
     if (!inp.pressA && !inp.pressX && !inp.pressY && !inp.pressB && f.comboInputQueue && f.comboInputQueue.length > 0) {
       const nextBtn = f.comboInputQueue.shift()!;
-      f.comboInputTimer = f.comboInputQueue.length > 0 ? 96 : 0;
+      f.comboInputTimer = f.comboInputQueue.length > 0 ? 150 : 0;
       effInp = {
         ...inp,
         pressA: nextBtn === 'A',
@@ -3463,6 +3463,7 @@ export class GameEngine {
   }
 
   private triggerTeamCloneSynergy(actor: FighterState): void {
+    if (actor.isClone) return;
     const teamClones = this.getLivingTeamClones(actor.team);
     if (teamClones.length === 0) return;
     const preferred = this.getFighter(actor.targetId);
@@ -3472,7 +3473,7 @@ export class GameEngine {
       preferred && preferred.team !== actor.team && preferred.state !== 'ko' ? preferred : enemies[0];
 
     for (const clone of teamClones) {
-      if (clone.state === 'hitstun' || clone.state === 'launch' || clone.state === 'knockdown') continue;
+      if (clone.state === 'hitstun' || clone.state === 'launch' || clone.state === 'knockdown' || clone.state === 'attack') continue;
       clone.targetId = target.id;
       // Flank smoothly on the opposite side of the target from actor for true pincer synergy!
       const ax = actor.x - target.x;
@@ -3481,10 +3482,13 @@ export class GameEngine {
       clone.x = target.x - (ax / d) * 2.2;
       clone.z = target.z - (az / d) * 2.2;
       clone.yaw = Math.atan2(target.x - clone.x, target.z - clone.z);
-      if (clone.state !== 'attack') {
-        this.startAttack(clone, clone.skill3Cooldown <= 0 ? 'S3_DASH' : 'A1', 'neutral', true);
-        this.setLabel(clone, '协同袭!');
+      if (clone.skill3Cooldown <= 0) {
+        clone.skill3Cooldown = resolveSkillDef('S3_DASH', clone.form).cooldownFrames ?? 180;
+        this.startAttack(clone, 'S3_DASH', 'neutral', true);
+      } else {
+        this.startAttack(clone, 'A1', 'neutral', true);
       }
+      this.setLabel(clone, '协同袭!');
       this.emit({
         kind: 'witch_summon',
         x: clone.x,

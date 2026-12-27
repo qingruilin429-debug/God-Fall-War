@@ -1834,6 +1834,7 @@ export class Scene3D {
   }
 
   public spawnEvents(events: SimEvent[]): void {
+    let projBlastCount = 0;
     for (const ev of events) {
       if (ev.kind === 'evo_complete') {
         this.spawnPillar(ev.x, ev.z, ev.colorHex, 2.4, 1.0);
@@ -1922,14 +1923,19 @@ export class Scene3D {
 
       if (ev.kind === 'projectile_hit') {
         const s = ev.scale ?? 1.2;
-        this.spawnHitFlare(ev.x, ev.y, ev.z, ev.colorHex, 1.45 * Math.min(1.8, s));
-        this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, 1.65);
-        this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, 2.4, 0.18);
-        this.spawnArmorSparks(ev.x, ev.y, ev.z, ev.colorHex, 18, 1.25);
+        if (projBlastCount < 3) {
+          projBlastCount++;
+          this.spawnHitFlare(ev.x, ev.y, ev.z, ev.colorHex, 1.45 * Math.min(1.8, s));
+          this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, 1.65);
+          this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, 2.4, 0.18);
+          this.spawnArmorSparks(ev.x, ev.y, ev.z, ev.colorHex, 14, 1.2);
+          this.postfx.pulseBloom(0.55);
+        } else {
+          this.spawnArmorSparks(ev.x, ev.y, ev.z, ev.colorHex, 6, 0.9);
+        }
         this.flashLight.color.setHex(ev.colorHex);
         this.flashLight.position.set(ev.x, ev.y, ev.z);
         this.flashLightIntensity = Math.max(this.flashLightIntensity, 7.5);
-        this.postfx.pulseBloom(0.6);
         continue;
       }
 
@@ -2125,7 +2131,10 @@ export class Scene3D {
   }
 
   private spawnBurst(x: number, y: number, z: number, colorHex: number, count: number, scale: number): void {
-    for (let i = 0; i < count; i++) {
+    const budget = Math.max(0, 240 - this.particles.length);
+    const n = Math.min(count, budget);
+    if (n <= 0) return;
+    for (let i = 0; i < n; i++) {
       const isStreak = i % 2 === 0;
       const mat = new THREE.MeshBasicMaterial({
         color: isStreak && i % 4 === 0 ? 0xe0f2fe : colorHex,
@@ -2164,6 +2173,7 @@ export class Scene3D {
 
   /** Razor-thin white-hot metallic spark shower right at the exact sword-to-armor impact point! */
   private spawnArmorSparks(x: number, y: number, z: number, colorHex: number, count: number, scale: number): void {
+    if (this.particles.length >= 240) return;
     // Tight brief white spark core (crisp feedback, zero glare!)
     const coreMat = new THREE.MeshBasicMaterial({
       color: 0xffffff,
@@ -2179,7 +2189,8 @@ export class Scene3D {
     this.particles.push({ mesh: core, vx: 0, vy: 0, vz: 0, gravity: 0, life: 0, maxLife: 0.085 });
 
     // Fast radial razor spark streaks flying outward from the hit armor point
-    for (let i = 0; i < count; i++) {
+    const n = Math.min(count, Math.max(0, 240 - this.particles.length));
+    for (let i = 0; i < n; i++) {
       const mat = new THREE.MeshBasicMaterial({
         color: i % 3 === 0 ? 0xffffff : i % 2 === 0 ? colorHex : 0xfb923c,
         transparent: true,
@@ -2261,6 +2272,7 @@ export class Scene3D {
 
   /** Fast expanding spherical plasma explosion shell right at the contact point (snaps away cleanly!). */
   private spawnShockShell(x: number, y: number, z: number, colorHex: number, maxScale: number, maxLife: number): void {
+    if (this.shockShells.length >= 14) return;
     const mat = new THREE.MeshBasicMaterial({
       color: colorHex,
       transparent: true,
@@ -2274,7 +2286,6 @@ export class Scene3D {
     shell.scale.setScalar(0.18);
     this.scene.add(shell);
     this.shockShells.push({ mesh: shell, life: 0, maxLife, maxScale });
-    this.spawnBurst(x, y, z, colorHex, Math.min(18, Math.round(maxScale * 2.8)), maxScale * 0.45);
   }
 
   /** Towering volcanic magma geyser erupting out of Fire's S4 lava fissures! */
