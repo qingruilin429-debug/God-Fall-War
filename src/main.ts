@@ -87,11 +87,27 @@ const hud = new Hud(hudRoot, {
     hud.syncDifficultyBtn(diff);
     resetMatch(mode);
   },
-  onCreateOnline: (url, mode, name) => {
-    online.createRoom(url, mode, name);
+  onOnlineEnterMain: (url, name) => {
+    online.enterMain(url, name);
   },
-  onJoinOnline: (url, code, name) => {
-    online.joinRoom(url, code, name);
+  onOnlineSetMode: (mode) => {
+    if (isOnlineHost) online.setMode(mode);
+  },
+  onOnlineSpectate: () => {
+    online.leaveToSpectate();
+  },
+  onOnlineKickSlot: (slotId) => {
+    if (isOnlineHost) online.kickSlot(slotId);
+  },
+  getKeyBindings: () => input.getBindings(),
+  onSetKeyBinding: (action, code) => {
+    input.setBinding(action, code);
+  },
+  onResetKeyBindings: () => {
+    input.resetBindings();
+  },
+  onSetRebinding: (active) => {
+    input.isRebinding = active;
   },
   onOnlineStart: () => {
     online.startMatch();
@@ -159,35 +175,39 @@ let lastTime = performance.now();
 let accumulator = 0;
 
 online.onRoomUpdate = (state) => {
-  isOnlineHost = Boolean(state && state.hostId === online.clientId);
-  hud.setOnlineState(state, online.clientId, online.errorText);
+  isOnlineHost = Boolean(state && (state.hostId === online.clientId || (state.hostToken && state.hostToken === online.playerToken)));
+  hud.setOnlineState(state, online.clientId, online.errorText, online.playerToken);
   hud.setMatchControlState(inOnlineMatch, isOnlineHost);
 };
 online.onReturnLobby = (room) => {
   inOnlineMatch = false;
   remoteInputs.clear();
-  isOnlineHost = room.hostId === online.clientId;
+  isOnlineHost = room.hostId === online.clientId || Boolean(room.hostToken && room.hostToken === online.playerToken);
   hud.setMatchControlState(false, isOnlineHost);
-  hud.setOnlineState(room, online.clientId, '');
+  hud.setOnlineState(room, online.clientId, '', online.playerToken);
   hud.openLobby();
 };
 online.onMatchStart = (payload) => {
   inOnlineMatch = true;
   remoteInputs.clear();
-  isOnlineHost = Boolean(online.roomState && online.roomState.hostId === online.clientId);
+  isOnlineHost = Boolean(
+    online.roomState &&
+      (online.roomState.hostId === online.clientId ||
+        (online.roomState.hostToken && online.roomState.hostToken === online.playerToken)),
+  );
   ai.clearSlotOverrides();
   for (const s of payload.slots) {
     if (s.kind === 'bot' && s.diff) {
       ai.setSlotDifficulty(s.slotId, s.diff);
     }
   }
-  const mine = payload.slots.find((s) => s.clientId === online.clientId);
-  myOnlineSlotId = mine?.slotId ?? 'p1';
+  const mine = payload.slots.find((s) => s.token === online.playerToken || s.clientId === online.clientId);
+  myOnlineSlotId = mine ? mine.slotId : null; // null => Spectator watching live!
   hud.setMatchControlState(true, isOnlineHost);
   hud.closeLobby();
   resetMatch(payload.mode);
   for (const f of engine.fighters) {
-    f.isPlayerControlled = f.id === myOnlineSlotId;
+    f.isPlayerControlled = myOnlineSlotId ? f.id === myOnlineSlotId : f.id === 'p1';
     const slot = payload.slots.find((s) => s.slotId === f.id);
     if (slot?.name && slot.kind !== 'empty') {
       f.name = slot.name;
@@ -238,13 +258,15 @@ function frame(now: number): void {
 
       const inputs: Record<string, PlayerInput> = {};
       for (const f of engine.fighters) {
-        if (inOnlineMatch && f.id === myOnlineSlotId) {
+        if (inOnlineMatch && myOnlineSlotId && f.id === myOnlineSlotId) {
           const pInp = input.poll();
           pInp.camYaw = scene3d.getCameraForwardYaw();
           inputs[f.id] = pInp;
           online.sendInput(f.id, engine.tick, pInp);
         } else if (inOnlineMatch && remoteInputs.has(f.id)) {
           inputs[f.id] = remoteInputs.get(f.id)!;
+        } else if (inOnlineMatch && f.id !== myOnlineSlotId) {
+          inputs[f.id] = ai.compute(engine, f);
         } else if (f.isPlayerControlled && !inOnlineMatch) {
           const pInp = input.poll();
           pInp.camYaw = scene3d.getCameraForwardYaw();

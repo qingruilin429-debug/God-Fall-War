@@ -5,23 +5,48 @@ export interface LobbySlot {
   team: 0 | 1;
   kind: 'empty' | 'human' | 'bot';
   clientId: string | null;
+  token?: string | null;
+  online?: boolean;
   name: string;
   diff: AiDifficulty;
   startForm?: FormId;
+}
+
+export interface SpectatorInfo {
+  token: string;
+  clientId: string | null;
+  name: string;
+  online: boolean;
 }
 
 export interface RoomStateMsg {
   roomId: string;
   mode: GameMode;
   hostId: string;
+  hostToken?: string | null;
   started: boolean;
   startAdvanced?: boolean;
   slots: LobbySlot[];
+  spectators?: SpectatorInfo[];
+}
+
+function getOrCreatePlayerToken(): string {
+  try {
+    const existing = localStorage.getItem('myth_breaker_token');
+    if (existing && existing.length >= 6) return existing;
+    const tok = `p_${Math.random().toString(36).slice(2, 10)}${Date.now().toString(36).slice(-4)}`;
+    localStorage.setItem('myth_breaker_token', tok);
+    return tok;
+  } catch {
+    return `p_${Math.random().toString(36).slice(2, 12)}`;
+  }
 }
 
 export class OnlineClient {
   private ws: WebSocket | null = null;
+  private syncTimer: number | null = null;
   public clientId: string | null = null;
+  public readonly playerToken: string = getOrCreatePlayerToken();
   public roomState: RoomStateMsg | null = null;
   public status: 'offline' | 'connecting' | 'connected' | 'error' = 'offline';
   public errorText = '';
@@ -33,6 +58,7 @@ export class OnlineClient {
     seed: number;
     startAdvanced?: boolean;
     slots: LobbySlot[];
+    spectators?: SpectatorInfo[];
   }) => void;
   public onReturnLobby?: (state: RoomStateMsg) => void;
   public onRemoteInput?: (slotId: string, tick: number, input: PlayerInput) => void;
@@ -53,6 +79,13 @@ export class OnlineClient {
     this.ws.onopen = () => {
       this.status = 'connected';
       onOpen();
+      if (this.syncTimer !== null) window.clearTimeout(this.syncTimer);
+      this.syncTimer = window.setTimeout(() => {
+        if (!this.roomState && this.status === 'connected') {
+          this.errorText = '服务端版本过旧未响应，请在终端 Ctrl+C 重启 npm run server！';
+          this.onRoomUpdate?.(null);
+        }
+      }, 3000);
     };
     this.ws.onmessage = (ev) => {
       let msg: Record<string, unknown>;
@@ -64,6 +97,11 @@ export class OnlineClient {
       if (msg.type === 'welcome') {
         this.clientId = String(msg.clientId);
       } else if (msg.type === 'room_state') {
+        if (this.syncTimer !== null) {
+          window.clearTimeout(this.syncTimer);
+          this.syncTimer = null;
+        }
+        this.errorText = '';
         this.roomState = msg as unknown as RoomStateMsg;
         this.onRoomUpdate?.(this.roomState);
       } else if (msg.type === 'match_started') {
@@ -74,6 +112,7 @@ export class OnlineClient {
             seed: number;
             startAdvanced?: boolean;
             slots: LobbySlot[];
+            spectators?: SpectatorInfo[];
           },
         );
       } else if (msg.type === 'return_lobby') {
@@ -88,26 +127,40 @@ export class OnlineClient {
       }
     };
     this.ws.onerror = () => {
+      if (this.syncTimer !== null) {
+        window.clearTimeout(this.syncTimer);
+        this.syncTimer = null;
+      }
       this.status = 'error';
-      this.errorText = '无法连接到联机服务器';
+      this.errorText = '无法连接到联机服务器（请确认 npm run server 与 SakuraFrp 已启动）';
       this.onRoomUpdate?.(null);
     };
     this.ws.onclose = () => {
+      if (this.syncTimer !== null) {
+        window.clearTimeout(this.syncTimer);
+        this.syncTimer = null;
+      }
       this.status = 'offline';
       this.ws = null;
     };
   }
 
-  public createRoom(serverUrl: string, mode: '1v1' | '2v2', name: string): void {
+  public enterMain(serverUrl: string, name: string): void {
     this.connect(serverUrl, () => {
-      this.send({ type: 'create', mode, name });
+      this.send({ type: 'enter_main', token: this.playerToken, name });
     });
   }
 
-  public joinRoom(serverUrl: string, roomId: string, name: string): void {
-    this.connect(serverUrl, () => {
-      this.send({ type: 'join', roomId, strict: true, name });
-    });
+  public setMode(mode: '1v1' | '2v2'): void {
+    this.send({ type: 'set_mode', mode });
+  }
+
+  public leaveToSpectate(): void {
+    this.send({ type: 'leave_slot' });
+  }
+
+  public kickSlot(slotId: string): void {
+    this.send({ type: 'kick_slot', slotId });
   }
 
   public setBot(slotId: string, enabled: boolean, diff: AiDifficulty = 'normal'): void {
@@ -139,6 +192,10 @@ export class OnlineClient {
   }
 
   public disconnect(): void {
+    if (this.syncTimer !== null) {
+      window.clearTimeout(this.syncTimer);
+      this.syncTimer = null;
+    }
     if (this.ws) {
       this.ws.close();
       this.ws = null;

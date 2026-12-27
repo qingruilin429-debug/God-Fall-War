@@ -34,10 +34,73 @@ import type { PlayerInput } from '../sim/types';
  *  C           : D-Pad ↑ (切换锁定/自由视角)
  *  Backspace   : D-Pad ↓ (刷新 / 重开)
  */
+export type KeyAction =
+  | 'up'
+  | 'down'
+  | 'left'
+  | 'right'
+  | 'attack'
+  | 'ranged'
+  | 'parry'
+  | 'dash'
+  | 'dodge'
+  | 'ult'
+  | 'evo'
+  | 'rechoose'
+  | 'switchTarget'
+  | 'toggleLock'
+  | 'toggleCam'
+  | 'reset';
+
+export type KeyBindings = Record<KeyAction, string>;
+
+export const DEFAULT_KEY_BINDINGS: KeyBindings = {
+  up: 'KeyW',
+  down: 'KeyS',
+  left: 'KeyA',
+  right: 'KeyD',
+  attack: 'KeyJ',
+  ranged: 'KeyU',
+  parry: 'KeyI',
+  dash: 'KeyO',
+  dodge: 'Space',
+  ult: 'KeyR',
+  evo: 'KeyQ',
+  rechoose: 'KeyF',
+  switchTarget: 'Tab',
+  toggleLock: 'KeyG',
+  toggleCam: 'KeyC',
+  reset: 'Backspace',
+};
+
+export function formatKeyLabel(code: string): string {
+  if (code.startsWith('Key')) return code.slice(3);
+  if (code.startsWith('Digit')) return code.slice(5);
+  const map: Record<string, string> = {
+    Space: '空格',
+    ShiftLeft: 'LShift',
+    ShiftRight: 'RShift',
+    ControlLeft: 'LCtrl',
+    ControlRight: 'RCtrl',
+    AltLeft: 'LAlt',
+    AltRight: 'RAlt',
+    ArrowUp: '↑',
+    ArrowDown: '↓',
+    ArrowLeft: '←',
+    ArrowRight: '→',
+    Backspace: '退格',
+    Enter: '回车',
+    Tab: 'Tab',
+    Escape: 'Esc',
+  };
+  return map[code] ?? code;
+}
+
 export class InputManager {
   public gamepadConnected = false;
   public gamepadName = '';
   public activeDevice: 'keyboard' | 'gamepad' = 'keyboard';
+  public isRebinding = false;
   public rightStickX = 0;
   public rightStickY = 0;
   public onResetRequested?: () => void;
@@ -45,11 +108,47 @@ export class InputManager {
   public onToggleLockRequested?: () => void;
   public onSwitchTargetRequested?: (dir: -1 | 1) => void;
 
+  private bindings: KeyBindings = this.loadBindings();
   private prevButtons: boolean[] = [];
   private rStickLatched: -1 | 0 | 1 = 0;
   private keyDown = new Set<string>();
   private keyPressedQueue = new Set<string>();
   private activeGamepadIndex: number | null = null;
+
+  private loadBindings(): KeyBindings {
+    try {
+      const raw = localStorage.getItem('myth_breaker_keybinds');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<KeyBindings>;
+        return { ...DEFAULT_KEY_BINDINGS, ...parsed };
+      }
+    } catch {
+      // ignore storage errors
+    }
+    return { ...DEFAULT_KEY_BINDINGS };
+  }
+
+  public getBindings(): KeyBindings {
+    return { ...this.bindings };
+  }
+
+  public setBinding(action: KeyAction, code: string): void {
+    this.bindings[action] = code;
+    try {
+      localStorage.setItem('myth_breaker_keybinds', JSON.stringify(this.bindings));
+    } catch {
+      // ignore
+    }
+  }
+
+  public resetBindings(): void {
+    this.bindings = { ...DEFAULT_KEY_BINDINGS };
+    try {
+      localStorage.setItem('myth_breaker_keybinds', JSON.stringify(this.bindings));
+    } catch {
+      // ignore
+    }
+  }
 
   constructor() {
     window.addEventListener('gamepadconnected', (e) => {
@@ -65,6 +164,7 @@ export class InputManager {
       }
     });
     window.addEventListener('keydown', (e) => {
+      if (this.isRebinding) return;
       const target = e.target as HTMLElement | null;
       if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
         return;
@@ -127,33 +227,34 @@ export class InputManager {
   public poll(): PlayerInput {
     const inp = emptyInput();
 
-    // Keyboard fallback axes
+    // Keyboard axes (customizable bindings!)
+    const b = this.bindings;
     let kx = 0;
     let ky = 0;
-    if (this.keyDown.has('KeyA') || this.keyDown.has('ArrowLeft')) kx -= 1;
-    if (this.keyDown.has('KeyD') || this.keyDown.has('ArrowRight')) kx += 1;
-    if (this.keyDown.has('KeyW') || this.keyDown.has('ArrowUp')) ky += 1;
-    if (this.keyDown.has('KeyS') || this.keyDown.has('ArrowDown')) ky -= 1;
+    if (this.keyDown.has(b.left) || this.keyDown.has('ArrowLeft')) kx -= 1;
+    if (this.keyDown.has(b.right) || this.keyDown.has('ArrowRight')) kx += 1;
+    if (this.keyDown.has(b.up) || this.keyDown.has('ArrowUp')) ky += 1;
+    if (this.keyDown.has(b.down) || this.keyDown.has('ArrowDown')) ky -= 1;
 
     inp.moveX = kx;
     inp.moveY = ky;
-    inp.pressA = this.consumeKey('KeyJ');
-    inp.pressX = this.consumeKey('KeyU') || this.consumeKey('KeyK');
-    inp.pressY = this.consumeKey('KeyI');
-    inp.holdY = this.keyDown.has('KeyI');
-    inp.pressB = this.consumeKey('KeyO') || this.consumeKey('KeyL');
-    inp.pressLT = this.consumeKey('Space') || this.consumeKey('ShiftLeft');
-    inp.pressLB = this.consumeKey('Tab') || this.consumeKey('KeyE');
-    inp.pressRT = this.consumeKey('KeyR');
-    inp.pressL3 = this.consumeKey('KeyQ');
-    inp.pressR3 = this.consumeKey('KeyF') || this.consumeKey('KeyV');
-    if (this.consumeKey('Backspace')) {
+    inp.pressA = this.consumeKey(b.attack);
+    inp.pressX = this.consumeKey(b.ranged) || (b.ranged === 'KeyU' && this.consumeKey('KeyK'));
+    inp.pressY = this.consumeKey(b.parry);
+    inp.holdY = this.keyDown.has(b.parry);
+    inp.pressB = this.consumeKey(b.dash) || (b.dash === 'KeyO' && this.consumeKey('KeyL'));
+    inp.pressLT = this.consumeKey(b.dodge) || (b.dodge === 'Space' && this.consumeKey('ShiftLeft'));
+    inp.pressLB = this.consumeKey(b.switchTarget) || (b.switchTarget === 'Tab' && this.consumeKey('KeyE'));
+    inp.pressRT = this.consumeKey(b.ult);
+    inp.pressL3 = this.consumeKey(b.evo);
+    inp.pressR3 = this.consumeKey(b.rechoose) || (b.rechoose === 'KeyF' && this.consumeKey('KeyV'));
+    if (this.consumeKey(b.reset)) {
       this.onResetRequested?.();
     }
-    if (this.consumeKey('KeyC')) {
+    if (this.consumeKey(b.toggleCam)) {
       this.onToggleCameraRequested?.();
     }
-    if (this.consumeKey('KeyG') || this.consumeKey('KeyZ')) {
+    if (this.consumeKey(b.toggleLock) || (b.toggleLock === 'KeyG' && this.consumeKey('KeyZ'))) {
       this.onToggleLockRequested?.();
     }
 

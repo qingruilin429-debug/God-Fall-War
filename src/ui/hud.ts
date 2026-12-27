@@ -1,3 +1,4 @@
+import { formatKeyLabel, type KeyAction, type KeyBindings } from '../input/controller';
 import type { LobbySlot, RoomStateMsg } from '../net/onlineClient';
 import { COMBO_ROUTES, EVO_SEGMENTS_REQUIRED, FORMS } from '../sim/data';
 import type { AiDifficulty, FighterState, FormId, GameMode, QtePrompt, SimEvent } from '../sim/types';
@@ -28,15 +29,40 @@ export interface HudCallbacks {
   onToggleCamera: () => void;
   onCycleDifficulty: () => AiDifficulty;
   onStartLocal: (mode: GameMode, diff: AiDifficulty, nickname: string) => void;
-  onCreateOnline: (serverUrl: string, mode: '1v1' | '2v2', name: string) => void;
-  onJoinOnline: (serverUrl: string, roomId: string, name: string) => void;
+  onOnlineEnterMain: (serverUrl: string, name: string) => void;
+  onOnlineSetMode: (mode: '1v1' | '2v2') => void;
+  onOnlineSpectate: () => void;
+  onOnlineKickSlot: (slotId: string) => void;
   onOnlineStart: () => void;
   onOnlineRestart: () => void;
   onOnlineReturnLobby: () => void;
   onOnlineSetBot: (slotId: string, enabled: boolean, diff: AiDifficulty) => void;
   onOnlineSwitchSlot: (slotId: string) => void;
   onOnlineSetStartConfig: (startAdvanced?: boolean, slotId?: string, startForm?: FormId) => void;
+  getKeyBindings: () => KeyBindings;
+  onSetKeyBinding: (action: KeyAction, code: string) => void;
+  onResetKeyBindings: () => void;
+  onSetRebinding: (active: boolean) => void;
 }
+
+const KEY_ACTION_LABELS: { action: KeyAction; label: string }[] = [
+  { action: 'up', label: '向前移动' },
+  { action: 'down', label: '向后移动' },
+  { action: 'left', label: '向左移动' },
+  { action: 'right', label: '向右移动' },
+  { action: 'attack', label: '普攻 (A)' },
+  { action: 'ranged', label: '远程 (X)' },
+  { action: 'parry', label: '格挡/弹反 (Y)' },
+  { action: 'dash', label: '突进 (B)' },
+  { action: 'dodge', label: '闪避/起身 (LT)' },
+  { action: 'ult', label: '大招 (RT)' },
+  { action: 'evo', label: '变身进化 (L3)' },
+  { action: 'rechoose', label: '重选职业 (R3)' },
+  { action: 'switchTarget', label: '切换目标 (LB)' },
+  { action: 'toggleLock', label: '开关锁敌 (→)' },
+  { action: 'toggleCam', label: '自由视角 (↑)' },
+  { action: 'reset', label: '重开对局 (↓)' },
+];
 
 const START_FORM_OPTIONS: { value: FormId; label: string }[] = [
   { value: 'mortal', label: '素体' },
@@ -57,15 +83,6 @@ const KEY_HINT: Record<string, string> = {
   B: 'O/L (手柄B)',
   LT: '空格 (手柄LT)',
   RT: 'R (手柄RT)',
-};
-
-const KB_LABEL: Record<string, string> = {
-  A: 'J',
-  X: 'U',
-  Y: 'I',
-  B: 'O',
-  LT: '空格',
-  RT: 'R',
 };
 
 export class Hud {
@@ -95,6 +112,9 @@ export class Hud {
   private roundBannerText: HTMLElement;
   private diffBtn: HTMLButtonElement;
   private lobbyOverlay: HTMLElement;
+  private keysOverlay!: HTMLElement;
+  private keysOpen = false;
+  private awaitingKeyAction: KeyAction | null = null;
   private lobbyOpen = true;
   private lobbyMode: GameMode = 'training';
   private lobbyBotDiff: AiDifficulty = 'rookie';
@@ -106,7 +126,6 @@ export class Hud {
       return '';
     }
   })();
-  private onlineCreateMode: '1v1' | '2v2' = '2v2';
   private onlineServerUrl =
     typeof window !== 'undefined' &&
     (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
@@ -116,10 +135,10 @@ export class Hud {
       ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
       : 'wss://frp-sea.com:36857';
   private onlineCustomUrl = false;
-  private onlineRoomCode = '';
   private onlineState: RoomStateMsg | null = null;
   private onlineError = '';
   private onlineClientId: string | null = null;
+  private onlinePlayerToken = '';
   private inOnlineMatch = false;
   private isOnlineHost = false;
   private lobbyBtn!: HTMLButtonElement;
@@ -147,6 +166,7 @@ export class Hud {
       <div class="cine-banner"><div class="cine-sub"></div><div class="cine-title"></div><div class="cine-desc"></div></div>
       <div class="round-banner"><div class="round-banner-text">WAIT...</div></div>
       <div class="lobby-overlay"></div>
+      <div class="lobby-overlay keys-overlay" style="display:none;z-index:85"></div>
       <div class="float-layer"></div>
       <div class="topbar">
         <div class="team-col left"></div>
@@ -161,6 +181,7 @@ export class Hud {
             <button class="btn" data-action="cam" title="方向键↑ / 键C：切换锁定视角与自由360°环绕视角">视角:锁定</button>
             <button class="btn" data-action="diff" title="切换机器人难度：新手（练习）/ 中等（复制体标准）/ 困难（原满强度）">AI:新手</button>
             <button class="btn" data-action="mute" title="开关打击音效">音效开</button>
+            <button class="btn" data-action="keys" title="自定义键盘按键映射">按键</button>
             <button class="btn" data-action="rst">重开</button>
           </div>
           <div class="gp-pill">未检测到手柄 · 临时键盘 WASD / J / U I O / 空格 / Tab / E / F</div>
@@ -206,6 +227,25 @@ export class Hud {
     this.roundBanner = this.root.querySelector('.round-banner')!;
     this.roundBannerText = this.root.querySelector('.round-banner-text')!;
     this.lobbyOverlay = this.root.querySelector('.lobby-overlay')!;
+    this.keysOverlay = this.root.querySelector('.keys-overlay')!;
+    this.root.querySelector('[data-action="keys"]')!.addEventListener('click', () => {
+      this.openKeySettings();
+    });
+    window.addEventListener('keydown', (e) => {
+      if (!this.awaitingKeyAction) return;
+      e.preventDefault();
+      e.stopPropagation();
+      if (e.code === 'Escape') {
+        this.awaitingKeyAction = null;
+        this.cb.onSetRebinding(false);
+        this.renderKeySettings();
+        return;
+      }
+      this.cb.onSetKeyBinding(this.awaitingKeyAction, e.code);
+      this.awaitingKeyAction = null;
+      this.cb.onSetRebinding(false);
+      this.renderKeySettings();
+    }, true);
     this.cineTitleEl = this.root.querySelector('.cine-title')!;
     this.cineSubEl = this.root.querySelector('.cine-sub')!;
     this.cineDescEl = this.root.querySelector('.cine-desc')!;
@@ -362,20 +402,91 @@ export class Hud {
     `;
   }
 
+  private openKeySettings(): void {
+    this.keysOpen = true;
+    this.awaitingKeyAction = null;
+    this.cb.onSetRebinding(false);
+    this.renderKeySettings();
+  }
+
+  private renderKeySettings(): void {
+    this.keysOverlay.style.display = this.keysOpen ? 'flex' : 'none';
+    if (!this.keysOpen) return;
+    const binds = this.cb.getKeyBindings();
+    const rows = KEY_ACTION_LABELS.map((item) => {
+      const waiting = this.awaitingKeyAction === item.action;
+      return `
+        <div class="slot-row" style="justify-content:space-between;gap:10px">
+          <span>${item.label}</span>
+          <button class="btn ${waiting ? 'active' : ''}" data-rebind="${item.action}" style="min-width:96px">
+            ${waiting ? '按任意键…' : formatKeyLabel(binds[item.action])}
+          </button>
+        </div>`;
+    }).join('');
+    this.keysOverlay.innerHTML = `
+      <div class="lobby-card" style="max-width:640px">
+        <div style="display:flex;justify-content:space-between;align-items:center">
+          <div>
+            <div class="lobby-title" style="font-size:20px">自定义按键设置</div>
+            <div class="lobby-sub">点击右侧按键按钮后按下新键即可生效（自动保存到本机，Esc 取消）</div>
+          </div>
+          <button class="btn" id="keys-close">关闭</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:56vh;overflow:auto">${rows}</div>
+        <div style="display:flex;justify-content:flex-end;gap:8px">
+          <button class="btn" id="keys-reset">恢复默认按键</button>
+        </div>
+      </div>
+    `;
+    this.keysOverlay.querySelector('#keys-close')?.addEventListener('click', () => {
+      this.keysOpen = false;
+      this.awaitingKeyAction = null;
+      this.cb.onSetRebinding(false);
+      this.renderKeySettings();
+    });
+    this.keysOverlay.querySelector('#keys-reset')?.addEventListener('click', () => {
+      this.cb.onResetKeyBindings();
+      this.awaitingKeyAction = null;
+      this.cb.onSetRebinding(false);
+      this.renderKeySettings();
+    });
+    this.keysOverlay.querySelectorAll('[data-rebind]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.awaitingKeyAction = el.getAttribute('data-rebind') as KeyAction;
+        this.cb.onSetRebinding(true);
+        this.renderKeySettings();
+      });
+    });
+  }
+
+  private getKbLabelMap(): Record<string, string> {
+    const b = this.cb.getKeyBindings();
+    return {
+      A: formatKeyLabel(b.attack),
+      X: formatKeyLabel(b.ranged),
+      Y: formatKeyLabel(b.parry),
+      B: formatKeyLabel(b.dash),
+      LT: formatKeyLabel(b.dodge),
+      RT: formatKeyLabel(b.ult),
+    };
+  }
+
   private renderQteBox(qte: QtePrompt): string {
     const pct = Math.max(0, Math.min(100, (qte.timer / qte.maxTimer) * 100));
     const secLeft = (qte.timer / 60).toFixed(1);
     const cls = qte.kind === 'escape' ? 'escape' : qte.kind === 'bond' ? 'bond' : '';
+    const kbMap = this.getKbLabelMap();
     const buttonsHtml = qte.buttons
       .map((b, i) => {
         const state = i < qte.index ? 'done' : i === qte.index ? 'current' : '';
-        const disp = this.activeDevice === 'keyboard' ? (KB_LABEL[b] ?? b) : b;
+        const disp = this.activeDevice === 'keyboard' ? (kbMap[b] ?? b) : b;
         return `<div class="qte-key ${state}" title="${KEY_HINT[b] ?? b}">${disp}</div>`;
       })
       .join('');
 
-    const retryHint = this.activeDevice === 'keyboard' ? '按 Q' : '按 L3';
-    const altHint = this.activeDevice === 'keyboard' ? '按 J/U/I/O/空格' : '按手柄对应键';
+    const b = this.cb.getKeyBindings();
+    const retryHint = this.activeDevice === 'keyboard' ? `按 ${formatKeyLabel(b.evo)}` : '按 L3';
+    const altHint = this.activeDevice === 'keyboard' ? `按 ${kbMap.A}/${kbMap.X}/${kbMap.Y}/${kbMap.B}/${kbMap.LT}` : '按手柄对应键';
     return `
       <div class="qte-box ${cls}">
         <div class="qte-title">${qte.label} <span style="color:#fff;font-size:13px">(${secLeft}s)</span></div>
@@ -416,10 +527,11 @@ export class Hud {
     this.renderLobby();
   }
 
-  public setOnlineState(state: RoomStateMsg | null, clientId: string | null, err = ''): void {
+  public setOnlineState(state: RoomStateMsg | null, clientId: string | null, err = '', token = ''): void {
     this.onlineState = state;
     this.onlineClientId = clientId;
     this.onlineError = err;
+    if (token) this.onlinePlayerToken = token;
     if (this.lobbyOpen) this.renderLobby();
   }
 
@@ -434,8 +546,14 @@ export class Hud {
 
     const isOnline = this.lobbyOnlineMode;
     const room = this.onlineState;
-    const isHost = Boolean(room && room.hostId === this.onlineClientId);
+    const isHost = Boolean(
+      room &&
+        (room.hostId === this.onlineClientId ||
+          (room.hostToken && this.onlinePlayerToken && room.hostToken === this.onlinePlayerToken)),
+    );
     const diffName: Record<AiDifficulty, string> = { rookie: '新手', normal: '中等', hard: '困难' };
+    const isMeSlot = (s: LobbySlot) =>
+      Boolean((this.onlinePlayerToken && s.token === this.onlinePlayerToken) || (this.onlineClientId && s.clientId === this.onlineClientId));
 
     const renderLocalSlots = (team: 0 | 1) => {
       if (this.lobbyMode === 'training' || this.lobbyMode === '1v1') {
@@ -452,8 +570,8 @@ export class Hud {
     const formLabel = (id: FormId) => START_FORM_OPTIONS.find((o) => o.value === id)?.label ?? '素体';
 
     const renderOnlineSlots = (team: 0 | 1) => {
-      if (!room) return `<div class="slot-row" style="color:#94a3b8">请先创建或加入房间</div>`;
-      const mySlot = room.slots.find((x: LobbySlot) => x.clientId === this.onlineClientId);
+      if (!room) return `<div class="slot-row" style="color:#94a3b8">连接大厅中…</div>`;
+      const mySlot = room.slots.find((x: LobbySlot) => isMeSlot(x));
       return room.slots
         .filter((s: LobbySlot) => s.team === team)
         .map((s: LobbySlot) => {
@@ -461,7 +579,7 @@ export class Hud {
           const teamHasHuman = room.slots.some((x: LobbySlot) => x.team === s.team && x.kind === 'human');
           const canPickForm =
             startAdv &&
-            ((s.kind === 'human' && s.clientId === this.onlineClientId) ||
+            ((s.kind === 'human' && isMeSlot(s)) ||
               (s.kind === 'bot' &&
                 (Boolean(mySlot && mySlot.team === s.team) || (!teamHasHuman && isHost))));
           const formPick =
@@ -472,9 +590,14 @@ export class Hud {
                   </select>`
                 : `<span style="font-size:11px;color:#fde047">${formLabel(sf)}</span>`
               : '';
+          const offlineTag = s.kind === 'human' && s.online === false ? ' <span style="color:#94a3b8;font-size:10px">(离线)</span>' : '';
           const badge =
             s.kind === 'human'
-              ? `<span style="color:#38bdf8">${s.clientId === this.onlineClientId ? '你' : '玩家'}</span>`
+              ? isMeSlot(s)
+                ? `<button class="btn" data-lobby="spectate" title="下场去观众席">去观战</button>`
+                : isHost && s.online === false
+                  ? `<button class="btn" data-slot-kick="${s.slotId}">移除</button>`
+                  : `<span style="color:#38bdf8">${s.online === false ? '重连中' : '玩家'}</span>`
               : s.kind === 'bot'
                 ? isHost
                   ? `<span style="display:flex;gap:4px">
@@ -483,12 +606,28 @@ export class Hud {
                     </span>`
                   : `<span style="color:#fde047">AI·${diffName[s.diff ?? 'normal']}</span>`
                 : isHost
-                  ? `<button class="btn" data-slot-addbot="${s.slotId}">+ ${diffName[this.lobbyBotDiff]}人机</button>`
-                  : `<button class="btn" data-slot-move="${s.slotId}">换到此队</button>`;
-          return `<div class="slot-row" style="gap:6px"><span style="flex:1">${s.name}</span>${formPick}${badge}</div>`;
+                  ? `<span style="display:flex;gap:4px">
+                      <button class="btn" data-slot-move="${s.slotId}">上场</button>
+                      <button class="btn" data-slot-addbot="${s.slotId}">+人机</button>
+                    </span>`
+                  : `<button class="btn" data-slot-move="${s.slotId}">上场/换边</button>`;
+          return `<div class="slot-row" style="gap:6px"><span style="flex:1">${s.name}${offlineTag}</span>${formPick}${badge}</div>`;
         })
         .join('');
     };
+    const spectatorsHtml = (() => {
+      if (!isOnline || !room) return '';
+      const list = room.spectators ?? [];
+      const chips = list.length > 0
+        ? list
+            .map(
+              (sp) =>
+                `<span style="padding:2px 8px;border-radius:999px;font-size:11px;background:rgba(30,41,59,0.85);border:1px solid ${sp.online ? '#94a3b8' : '#475569'};color:${sp.online ? '#e2e8f0' : '#64748b'}">${sp.name}${sp.token === this.onlinePlayerToken ? '(你)' : ''}${sp.online ? '' : '·离线'}</span>`,
+            )
+            .join('')
+        : `<span style="font-size:11px;color:#64748b">暂无观众（满员后进入的玩家会自动坐这里）</span>`;
+      return `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;padding:6px 10px;border-radius:8px;background:rgba(15,23,42,0.62);border:1px solid rgba(148,163,184,0.22)"><span style="font-size:11px;font-weight:700;color:#cbd5e1">观众席:</span>${chips}</div>`;
+    })();
 
     const diffSelectorHtml = `
       <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
@@ -508,12 +647,13 @@ export class Hud {
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
           <span style="font-size:12px;color:#94a3b8">你的昵称:</span>
           <input class="lobby-input" id="player-nick" maxlength="12" value="${this.playerNickname.replace(/"/g, '&quot;')}" placeholder="输入昵称（显示在机体上方）" style="max-width:220px" />
+          <button class="btn" data-lobby="keys">按键设置</button>
         </div>
         <div class="lobby-tabs">
           <button class="btn ${!isOnline && this.lobbyMode === 'training' ? 'active' : ''}" data-lobby-mode="training">练习场(靶子)</button>
           <button class="btn ${!isOnline && this.lobbyMode === '1v1' ? 'active' : ''}" data-lobby-mode="1v1">本地 1v1</button>
           <button class="btn ${!isOnline && this.lobbyMode === '2v2' ? 'active' : ''}" data-lobby-mode="2v2">本地 2v2</button>
-          <button class="btn ${isOnline ? 'active' : ''}" data-lobby-mode="online">跨地联机 (房间号)</button>
+          <button class="btn ${isOnline ? 'active' : ''}" data-lobby-mode="online">在线联机大厅</button>
         </div>
         ${
           isOnline
@@ -524,23 +664,16 @@ export class Hud {
             <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'wss://god-fall-war.onrender.com' ? 'active' : ''}" data-srv-preset="wss://god-fall-war.onrender.com">海外云端 (Render)</button>
             <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'ws://localhost:8080' ? 'active' : ''}" data-srv-preset="ws://localhost:8080">本地测试 (8080)</button>
             <button class="btn ${this.onlineCustomUrl ? 'active' : ''}" data-srv-custom="1">自定义</button>
+            <button class="btn active" data-lobby="enter">${room ? '重新同步' : '进入大厅'}</button>
           </div>
-          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
-            <span style="font-size:12px;color:#94a3b8">房间人数:</span>
-            <button class="btn ${this.onlineCreateMode === '1v1' ? 'active' : ''}" data-online-mode="1v1" ${room ? 'disabled' : ''}>1v1 房间</button>
-            <button class="btn ${this.onlineCreateMode === '2v2' ? 'active' : ''}" data-online-mode="2v2" ${room ? 'disabled' : ''}>2v2 房间</button>
-            <span style="font-size:11px;color:#64748b">${room ? '（已进房，创建新房可切换）' : '选好模式后直接点「创建房间」'}</span>
-          </div>
-          <div class="online-bar">
-            ${this.onlineCustomUrl ? `<input class="lobby-input" id="srv-url" value="${this.onlineServerUrl}" placeholder="输入 wss:// 自定义服务器地址" />` : ''}
-            <input class="lobby-input" id="room-code" value="${room?.roomId ?? this.onlineRoomCode}" placeholder="加入时填房间号" />
-            <button class="btn active" data-lobby="create">创建 ${this.onlineCreateMode} 房间</button>
-            <button class="btn" data-lobby="join">加入</button>
-          </div>
+          ${this.onlineCustomUrl ? `<div class="online-bar"><input class="lobby-input" id="srv-url" value="${this.onlineServerUrl}" placeholder="输入 wss:// 自定义服务器地址" /></div>` : ''}
           ${
             room
               ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
-                  <span style="color:#fde047">房间号: <strong>${room.roomId}</strong> (${room.mode}) · ${isHost ? '你是房主' : '等待房主开始'}</span>
+                  <span style="color:#fde047">${isHost ? '你是房主' : '等待房主开始'}</span>
+                  <span style="color:#94a3b8;margin-left:6px">赛制:</span>
+                  <button class="btn ${room.mode === '1v1' ? 'active' : ''}" data-online-mode="1v1" ${isHost ? '' : 'disabled'}>1v1</button>
+                  <button class="btn ${room.mode === '2v2' ? 'active' : ''}" data-online-mode="2v2" ${isHost ? '' : 'disabled'}>2v2</button>
                   <span style="color:#94a3b8;margin-left:6px">开局形态:</span>
                   <button class="btn ${!startAdv ? 'active' : ''}" data-start-adv="0" ${isHost ? '' : 'disabled'}>素体开局</button>
                   <button class="btn ${startAdv ? 'active' : ''}" data-start-adv="1" ${isHost ? '' : 'disabled'}>转职开局</button>
@@ -556,6 +689,7 @@ export class Hud {
           <div class="team-box"><div class="team-box-head">A 队（蓝方）</div>${isOnline ? renderOnlineSlots(0) : renderLocalSlots(0)}</div>
           <div class="team-box red"><div class="team-box-head">B 队（红方）</div>${isOnline ? renderOnlineSlots(1) : renderLocalSlots(1)}</div>
         </div>
+        ${spectatorsHtml}
         <div style="display:flex;justify-content:space-between;align-items:center;gap:12px">
           <div style="font-size:11px;color:#94a3b8">开局相隔 8m · 1.5s 准备后开始 · 方向键→开关锁定 · ↑自由视角 · ↓重开</div>
           ${
@@ -572,11 +706,16 @@ export class Hud {
         const m = el.getAttribute('data-lobby-mode');
         if (m === 'online') {
           this.lobbyOnlineMode = true;
+          this.renderLobby();
+          if (!this.onlineState) {
+            const nick = (this.playerNickname || '').trim() || '觉醒者';
+            this.cb.onOnlineEnterMain(this.onlineServerUrl.trim(), nick);
+          }
         } else {
           this.lobbyOnlineMode = false;
           this.lobbyMode = (m as GameMode) || 'training';
+          this.renderLobby();
         }
-        this.renderLobby();
       });
     });
     this.lobbyOverlay.querySelectorAll('[data-srv-preset]').forEach((el) => {
@@ -586,6 +725,8 @@ export class Hud {
           this.onlineCustomUrl = false;
           this.onlineServerUrl = preset;
           this.renderLobby();
+          const nick = (this.playerNickname || '').trim() || '觉醒者';
+          this.cb.onOnlineEnterMain(preset, nick);
         }
       });
     });
@@ -597,16 +738,12 @@ export class Hud {
       el.addEventListener('click', () => {
         const m = el.getAttribute('data-online-mode');
         if (m === '1v1' || m === '2v2') {
-          this.onlineCreateMode = m;
-          this.renderLobby();
+          this.cb.onOnlineSetMode(m);
         }
       });
     });
     this.lobbyOverlay.querySelector('#srv-url')?.addEventListener('input', (ev) => {
       this.onlineServerUrl = (ev.target as HTMLInputElement).value;
-    });
-    this.lobbyOverlay.querySelector('#room-code')?.addEventListener('input', (ev) => {
-      this.onlineRoomCode = (ev.target as HTMLInputElement).value.toUpperCase();
     });
     this.lobbyOverlay.querySelectorAll('[data-pick-diff]').forEach((el) => {
       el.addEventListener('click', () => {
@@ -664,21 +801,23 @@ export class Hud {
       this.closeLobby();
       this.cb.onStartLocal(this.lobbyMode, this.lobbyBotDiff, nick);
     });
-    this.lobbyOverlay.querySelector('[data-lobby="create"]')?.addEventListener('click', () => {
+    this.lobbyOverlay.querySelector('[data-lobby="enter"]')?.addEventListener('click', () => {
       const nick = getCleanNick();
       const urlInput = this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement | null;
-      const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://god-fall-war.onrender.com';
+      const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://frp-sea.com:36857';
       this.onlineServerUrl = url;
-      this.cb.onCreateOnline(url, this.onlineCreateMode, nick);
+      this.cb.onOnlineEnterMain(url, nick);
     });
-    this.lobbyOverlay.querySelector('[data-lobby="join"]')?.addEventListener('click', () => {
-      const nick = getCleanNick();
-      const urlInput = this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement | null;
-      const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://god-fall-war.onrender.com';
-      const code = (this.lobbyOverlay.querySelector('#room-code') as HTMLInputElement).value.trim().toUpperCase();
-      this.onlineServerUrl = url;
-      this.onlineRoomCode = code;
-      if (code) this.cb.onJoinOnline(url, code, nick);
+    this.lobbyOverlay.querySelector('[data-lobby="spectate"]')?.addEventListener('click', () => {
+      this.cb.onOnlineSpectate();
+    });
+    this.lobbyOverlay.querySelector('[data-lobby="keys"]')?.addEventListener('click', () => {
+      this.openKeySettings();
+    });
+    this.lobbyOverlay.querySelectorAll('[data-slot-kick]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.cb.onOnlineKickSlot(el.getAttribute('data-slot-kick')!);
+      });
     });
     this.lobbyOverlay.querySelector('[data-lobby="online-start"]')?.addEventListener('click', () => {
       this.cb.onOnlineStart();
@@ -753,12 +892,14 @@ export class Hud {
     this.mode1Btn.classList.toggle('active', mode === '1v1');
     this.mode2Btn.classList.toggle('active', mode === '2v2');
 
+    const kbMapLive = this.getKbLabelMap();
+    const bindsLive = this.cb.getKeyBindings();
     if (activeDevice === 'gamepad' && gamepadConnected) {
       this.gpPill.classList.add('ok');
       this.gpPill.textContent = `手柄模式 · ${gamepadName.slice(0, 26)}`;
     } else {
       this.gpPill.classList.remove('ok');
-      this.gpPill.textContent = '键盘模式 · WASD 移动 | J 普攻 | U/K 远程 | I 弹反 | O/L 突进 | R 大招 | Q 变身 | F 重选 | 空格 闪避';
+      this.gpPill.textContent = `键盘模式 · ${formatKeyLabel(bindsLive.up)}${formatKeyLabel(bindsLive.left)}${formatKeyLabel(bindsLive.down)}${formatKeyLabel(bindsLive.right)} 移动 | ${kbMapLive.A} 普攻 | ${kbMapLive.X} 远程 | ${kbMapLive.Y} 格挡 | ${kbMapLive.B} 突进 | ${kbMapLive.RT} 大招 | ${formatKeyLabel(bindsLive.evo)} 变身 | ${kbMapLive.LT} 闪避`;
     }
 
     const player = fighters.find((f) => f.isPlayerControlled) ?? fighters[0];
@@ -833,7 +974,7 @@ export class Hud {
       const isKb = this.activeDevice === 'keyboard';
       if (player.comboCount > 1) pills.push(`<span class="pill" style="color:#fde047">${player.comboCount} 连击</span>`);
       if (player.comboInputQueue && player.comboInputQueue.length > 0) {
-        const qText = player.comboInputQueue.map((b) => (isKb ? (KB_LABEL[b] ?? b) : b)).join(' → ');
+        const qText = player.comboInputQueue.map((b) => (isKb ? (kbMapLive[b] ?? b) : b)).join(' → ');
         pills.push(`<span class="pill counter">预输入: ${qText}</span>`);
       }
       if (player.counterWindow > 0) pills.push(`<span class="pill counter">反打强化激活 (${(player.counterWindow / 60).toFixed(1)}s)</span>`);
@@ -910,7 +1051,7 @@ export class Hud {
         const onCd = cdFrames > 0;
         const pct = onCd ? Math.min(100, (cdFrames / maxSkillCd(key)) * 100) : 0;
         const cls = locked ? 'locked' : onCd ? 'on-cd' : 'ready';
-        const dispKey = isKb ? (KB_LABEL[key] ?? key) : key;
+        const dispKey = isKb ? (kbMapLive[key] ?? key) : key;
         return `
           <div class="skill-slot ${cls}" style="${shakeStyle(key)}">
             ${onCd ? `<div class="slot-cd-fill" style="height:${pct}%"></div>` : ''}
