@@ -1,4 +1,11 @@
-import { formatKeyLabel, type KeyAction, type KeyBindings } from '../input/controller';
+import {
+  formatGamepadButton,
+  formatKeyLabel,
+  type GamepadAction,
+  type GamepadBindings,
+  type KeyAction,
+  type KeyBindings,
+} from '../input/controller';
 import type { LobbySlot, RoomStateMsg } from '../net/onlineClient';
 import { COMBO_ROUTES, EVO_SEGMENTS_REQUIRED, FORMS } from '../sim/data';
 import type { AiDifficulty, FighterState, FormId, GameMode, QtePrompt, SimEvent } from '../sim/types';
@@ -43,7 +50,27 @@ export interface HudCallbacks {
   onSetKeyBinding: (action: KeyAction, code: string) => void;
   onResetKeyBindings: () => void;
   onSetRebinding: (active: boolean) => void;
+  getGamepadBindings: () => GamepadBindings;
+  onSetGamepadBinding: (action: GamepadAction, btnIdx: number) => void;
+  onResetGamepadBindings: () => void;
+  snapshotGamepadButtons: () => void;
+  pollPressedGamepadButton: () => number | null;
 }
+
+const GP_ACTION_LABELS: { action: GamepadAction; label: string }[] = [
+  { action: 'attack', label: '普攻' },
+  { action: 'ranged', label: '远程' },
+  { action: 'parry', label: '格挡/弹反' },
+  { action: 'dash', label: '突进' },
+  { action: 'dodge', label: '闪避/起身' },
+  { action: 'ult', label: '大招' },
+  { action: 'evo', label: '变身进化' },
+  { action: 'rechoose', label: '重选职业' },
+  { action: 'switchTarget', label: '切换目标' },
+  { action: 'toggleLock', label: '开关锁敌' },
+  { action: 'toggleCam', label: '自由视角' },
+  { action: 'reset', label: '重开对局' },
+];
 
 const KEY_ACTION_LABELS: { action: KeyAction; label: string }[] = [
   { action: 'up', label: '向前移动' },
@@ -114,7 +141,10 @@ export class Hud {
   private lobbyOverlay: HTMLElement;
   private keysOverlay!: HTMLElement;
   private keysOpen = false;
+  private keysTab: 'keyboard' | 'gamepad' = 'keyboard';
   private awaitingKeyAction: KeyAction | null = null;
+  private awaitingGpAction: GamepadAction | null = null;
+  private gpRebindRaf: number | null = null;
   private lobbyOpen = true;
   private lobbyMode: GameMode = 'training';
   private lobbyBotDiff: AiDifficulty = 'rookie';
@@ -402,59 +432,135 @@ export class Hud {
     `;
   }
 
+  private stopGpRebindLoop(): void {
+    if (this.gpRebindRaf !== null) {
+      cancelAnimationFrame(this.gpRebindRaf);
+      this.gpRebindRaf = null;
+    }
+  }
+
+  private startGpRebindLoop(): void {
+    this.stopGpRebindLoop();
+    this.cb.snapshotGamepadButtons();
+    const tick = () => {
+      if (!this.keysOpen || !this.awaitingGpAction) {
+        this.gpRebindRaf = null;
+        return;
+      }
+      const btn = this.cb.pollPressedGamepadButton();
+      if (btn !== null) {
+        this.cb.onSetGamepadBinding(this.awaitingGpAction, btn);
+        this.awaitingGpAction = null;
+        this.cb.onSetRebinding(false);
+        this.renderKeySettings();
+        return;
+      }
+      this.gpRebindRaf = requestAnimationFrame(tick);
+    };
+    this.gpRebindRaf = requestAnimationFrame(tick);
+  }
+
   private openKeySettings(): void {
     this.keysOpen = true;
     this.awaitingKeyAction = null;
+    this.awaitingGpAction = null;
+    this.stopGpRebindLoop();
     this.cb.onSetRebinding(false);
     this.renderKeySettings();
   }
 
   private renderKeySettings(): void {
     this.keysOverlay.style.display = this.keysOpen ? 'flex' : 'none';
-    if (!this.keysOpen) return;
+    if (!this.keysOpen) {
+      this.stopGpRebindLoop();
+      return;
+    }
+    const isGp = this.keysTab === 'gamepad';
     const binds = this.cb.getKeyBindings();
-    const rows = KEY_ACTION_LABELS.map((item) => {
-      const waiting = this.awaitingKeyAction === item.action;
-      return `
-        <div class="slot-row" style="justify-content:space-between;gap:10px">
-          <span>${item.label}</span>
-          <button class="btn ${waiting ? 'active' : ''}" data-rebind="${item.action}" style="min-width:96px">
-            ${waiting ? '按任意键…' : formatKeyLabel(binds[item.action])}
-          </button>
-        </div>`;
-    }).join('');
+    const gpBinds = this.cb.getGamepadBindings();
+    const rows = isGp
+      ? GP_ACTION_LABELS.map((item) => {
+          const waiting = this.awaitingGpAction === item.action;
+          return `
+            <div class="slot-row" style="justify-content:space-between;gap:10px">
+              <span>${item.label}</span>
+              <button class="btn ${waiting ? 'active' : ''}" data-gp-rebind="${item.action}" style="min-width:108px">
+                ${waiting ? '按手柄按键…' : formatGamepadButton(gpBinds[item.action])}
+              </button>
+            </div>`;
+        }).join('')
+      : KEY_ACTION_LABELS.map((item) => {
+          const waiting = this.awaitingKeyAction === item.action;
+          return `
+            <div class="slot-row" style="justify-content:space-between;gap:10px">
+              <span>${item.label}</span>
+              <button class="btn ${waiting ? 'active' : ''}" data-rebind="${item.action}" style="min-width:96px">
+                ${waiting ? '按任意键…' : formatKeyLabel(binds[item.action])}
+              </button>
+            </div>`;
+        }).join('');
     this.keysOverlay.innerHTML = `
       <div class="lobby-card" style="max-width:640px">
         <div style="display:flex;justify-content:space-between;align-items:center">
           <div>
             <div class="lobby-title" style="font-size:20px">自定义按键设置</div>
-            <div class="lobby-sub">点击右侧按键按钮后按下新键即可生效（自动保存到本机，Esc 取消）</div>
+            <div class="lobby-sub">${isGp ? '点击右侧按钮后按下手柄任意键绑定（左/右摇杆固定移动与旋转）' : '点击右侧按键按钮后按下新键即可生效（自动保存到本机，Esc 取消）'}</div>
           </div>
           <button class="btn" id="keys-close">关闭</button>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:56vh;overflow:auto">${rows}</div>
+        <div style="display:flex;gap:8px">
+          <button class="btn ${!isGp ? 'active' : ''}" data-keys-tab="keyboard">键盘按键</button>
+          <button class="btn ${isGp ? 'active' : ''}" data-keys-tab="gamepad">手柄按键</button>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:54vh;overflow:auto">${rows}</div>
         <div style="display:flex;justify-content:flex-end;gap:8px">
-          <button class="btn" id="keys-reset">恢复默认按键</button>
+          <button class="btn" id="keys-reset">${isGp ? '恢复默认手柄键位' : '恢复默认键盘键位'}</button>
         </div>
       </div>
     `;
+    this.keysOverlay.querySelectorAll('[data-keys-tab]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.keysTab = el.getAttribute('data-keys-tab') === 'gamepad' ? 'gamepad' : 'keyboard';
+        this.awaitingKeyAction = null;
+        this.awaitingGpAction = null;
+        this.stopGpRebindLoop();
+        this.cb.onSetRebinding(false);
+        this.renderKeySettings();
+      });
+    });
     this.keysOverlay.querySelector('#keys-close')?.addEventListener('click', () => {
       this.keysOpen = false;
       this.awaitingKeyAction = null;
+      this.awaitingGpAction = null;
+      this.stopGpRebindLoop();
       this.cb.onSetRebinding(false);
       this.renderKeySettings();
     });
     this.keysOverlay.querySelector('#keys-reset')?.addEventListener('click', () => {
-      this.cb.onResetKeyBindings();
+      if (isGp) this.cb.onResetGamepadBindings();
+      else this.cb.onResetKeyBindings();
       this.awaitingKeyAction = null;
+      this.awaitingGpAction = null;
+      this.stopGpRebindLoop();
       this.cb.onSetRebinding(false);
       this.renderKeySettings();
     });
     this.keysOverlay.querySelectorAll('[data-rebind]').forEach((el) => {
       el.addEventListener('click', () => {
         this.awaitingKeyAction = el.getAttribute('data-rebind') as KeyAction;
+        this.awaitingGpAction = null;
+        this.stopGpRebindLoop();
         this.cb.onSetRebinding(true);
         this.renderKeySettings();
+      });
+    });
+    this.keysOverlay.querySelectorAll('[data-gp-rebind]').forEach((el) => {
+      el.addEventListener('click', () => {
+        this.awaitingGpAction = el.getAttribute('data-gp-rebind') as GamepadAction;
+        this.awaitingKeyAction = null;
+        this.cb.onSetRebinding(true);
+        this.renderKeySettings();
+        this.startGpRebindLoop();
       });
     });
   }

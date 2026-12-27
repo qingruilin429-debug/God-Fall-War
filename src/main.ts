@@ -109,6 +109,15 @@ const hud = new Hud(hudRoot, {
   onSetRebinding: (active) => {
     input.isRebinding = active;
   },
+  getGamepadBindings: () => input.getGamepadBindings(),
+  onSetGamepadBinding: (action, btnIdx) => {
+    input.setGamepadBinding(action, btnIdx);
+  },
+  onResetGamepadBindings: () => {
+    input.resetGamepadBindings();
+  },
+  snapshotGamepadButtons: () => input.snapshotGamepadButtons(),
+  pollPressedGamepadButton: () => input.pollNewlyPressedGamepadButton(),
   onOnlineStart: () => {
     online.startMatch();
   },

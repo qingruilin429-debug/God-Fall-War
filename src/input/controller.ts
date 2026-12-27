@@ -96,6 +96,59 @@ export function formatKeyLabel(code: string): string {
   return map[code] ?? code;
 }
 
+export type GamepadAction =
+  | 'attack'
+  | 'ranged'
+  | 'parry'
+  | 'dash'
+  | 'dodge'
+  | 'ult'
+  | 'switchTarget'
+  | 'evo'
+  | 'rechoose'
+  | 'toggleCam'
+  | 'reset'
+  | 'toggleLock';
+
+export type GamepadBindings = Record<GamepadAction, number>;
+
+export const DEFAULT_GAMEPAD_BINDINGS: GamepadBindings = {
+  attack: 0,      // A
+  dash: 1,        // B
+  ranged: 2,      // X
+  parry: 3,       // Y
+  switchTarget: 4,// LB
+  dodge: 6,       // LT
+  ult: 7,         // RT
+  evo: 10,        // L3
+  rechoose: 11,   // R3
+  toggleCam: 12,  // ↑
+  reset: 13,      // ↓
+  toggleLock: 15, // →
+};
+
+export function formatGamepadButton(idx: number): string {
+  const map: Record<number, string> = {
+    0: 'A',
+    1: 'B',
+    2: 'X',
+    3: 'Y',
+    4: 'LB',
+    5: 'RB',
+    6: 'LT',
+    7: 'RT',
+    8: 'View',
+    9: 'Menu',
+    10: 'L3',
+    11: 'R3',
+    12: '方向↑',
+    13: '方向↓',
+    14: '方向←',
+    15: '方向→',
+  };
+  return map[idx] ?? `键${idx}`;
+}
+
 export class InputManager {
   public gamepadConnected = false;
   public gamepadName = '';
@@ -109,7 +162,9 @@ export class InputManager {
   public onSwitchTargetRequested?: (dir: -1 | 1) => void;
 
   private bindings: KeyBindings = this.loadBindings();
+  private gpBindings: GamepadBindings = this.loadGamepadBindings();
   private prevButtons: boolean[] = [];
+  private gpRebindPrev: boolean[] = [];
   private rStickLatched: -1 | 0 | 1 = 0;
   private keyDown = new Set<string>();
   private keyPressedQueue = new Set<string>();
@@ -148,6 +203,59 @@ export class InputManager {
     } catch {
       // ignore
     }
+  }
+
+  private loadGamepadBindings(): GamepadBindings {
+    try {
+      const raw = localStorage.getItem('myth_breaker_gpbinds');
+      if (raw) {
+        const parsed = JSON.parse(raw) as Partial<GamepadBindings>;
+        return { ...DEFAULT_GAMEPAD_BINDINGS, ...parsed };
+      }
+    } catch {
+      // ignore
+    }
+    return { ...DEFAULT_GAMEPAD_BINDINGS };
+  }
+
+  public getGamepadBindings(): GamepadBindings {
+    return { ...this.gpBindings };
+  }
+
+  public setGamepadBinding(action: GamepadAction, btnIdx: number): void {
+    this.gpBindings[action] = btnIdx;
+    try {
+      localStorage.setItem('myth_breaker_gpbinds', JSON.stringify(this.gpBindings));
+    } catch {
+      // ignore
+    }
+  }
+
+  public resetGamepadBindings(): void {
+    this.gpBindings = { ...DEFAULT_GAMEPAD_BINDINGS };
+    try {
+      localStorage.setItem('myth_breaker_gpbinds', JSON.stringify(this.gpBindings));
+    } catch {
+      // ignore
+    }
+  }
+
+  public snapshotGamepadButtons(): void {
+    const gp = this.getGamepad();
+    this.gpRebindPrev = gp ? gp.buttons.map((b) => Boolean(b && (b.pressed || b.value > 0.4))) : [];
+  }
+
+  public pollNewlyPressedGamepadButton(): number | null {
+    const gp = this.getGamepad();
+    if (!gp) return null;
+    for (let i = 0; i < gp.buttons.length; i++) {
+      const b = gp.buttons[i];
+      const isDown = Boolean(b && (b.pressed || b.value > 0.45));
+      const wasDown = Boolean(this.gpRebindPrev[i]);
+      this.gpRebindPrev[i] = isDown;
+      if (isDown && !wasDown) return i;
+    }
+    return null;
   }
 
   constructor() {
@@ -261,9 +369,10 @@ export class InputManager {
     this.rightStickX = 0;
     this.rightStickY = 0;
 
-    // Primary Xbox Gamepad poll
+    // Primary Xbox Gamepad poll (uses customizable gpBindings!)
     const gp = this.getGamepad();
-    if (gp) {
+    if (gp && !this.isRebinding) {
+      const gb = this.gpBindings;
       const deadzone = 0.18;
       const lx = Math.abs(gp.axes[0] ?? 0) > deadzone ? gp.axes[0] : 0;
       const ly = Math.abs(gp.axes[1] ?? 0) > deadzone ? -(gp.axes[1] ?? 0) : 0;
@@ -274,33 +383,33 @@ export class InputManager {
       }
 
       const pressed = (idx: number, threshold = 0.35): boolean => {
-        const b = gp.buttons[idx];
-        const isDown = Boolean(b && (b.pressed || b.value > threshold));
+        const btn = gp.buttons[idx];
+        const isDown = Boolean(btn && (btn.pressed || btn.value > threshold));
         const wasDown = Boolean(this.prevButtons[idx]);
         this.prevButtons[idx] = isDown;
         if (isDown && !wasDown) this.activeDevice = 'gamepad';
         return isDown && !wasDown;
       };
 
-      if (pressed(0)) inp.pressA = true;
-      if (pressed(1)) inp.pressB = true;
-      if (pressed(2)) inp.pressX = true;
-      if (pressed(3)) inp.pressY = true;
-      const yBtn = gp.buttons[3];
+      if (pressed(gb.attack)) inp.pressA = true;
+      if (pressed(gb.dash)) inp.pressB = true;
+      if (pressed(gb.ranged)) inp.pressX = true;
+      if (pressed(gb.parry)) inp.pressY = true;
+      const yBtn = gp.buttons[gb.parry];
       if (yBtn && (yBtn.pressed || yBtn.value > 0.35)) inp.holdY = true;
-      if (pressed(4)) inp.pressLB = true;
-      if (pressed(6, 0.35)) inp.pressLT = true;
-      if (pressed(7, 0.35)) inp.pressRT = true;
+      if (pressed(gb.switchTarget)) inp.pressLB = true;
+      if (pressed(gb.dodge, 0.35)) inp.pressLT = true;
+      if (pressed(gb.ult, 0.35)) inp.pressRT = true;
       const rx = Math.abs(gp.axes[2] ?? 0) > deadzone ? gp.axes[2] : 0;
       const ry = Math.abs(gp.axes[3] ?? 0) > deadzone ? gp.axes[3] : 0;
       this.rightStickX = rx;
       this.rightStickY = ry;
 
-      if (pressed(10)) inp.pressL3 = true;
-      if (pressed(11)) inp.pressR3 = true;
-      if (pressed(12)) this.onToggleCameraRequested?.();
-      if (pressed(13)) this.onResetRequested?.();
-      if (pressed(15)) this.onToggleLockRequested?.(); // D-Pad → : toggle enemy lock-on!
+      if (pressed(gb.evo)) inp.pressL3 = true;
+      if (pressed(gb.rechoose)) inp.pressR3 = true;
+      if (pressed(gb.toggleCam)) this.onToggleCameraRequested?.();
+      if (pressed(gb.reset)) this.onResetRequested?.();
+      if (pressed(gb.toggleLock)) this.onToggleLockRequested?.();
       // Right Stick Left/Right flick switches lock-on target (with hysteresis!)
       if (rx > 0.65 && this.rStickLatched !== 1) {
         this.rStickLatched = 1;
