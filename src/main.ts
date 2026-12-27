@@ -21,12 +21,20 @@ const online = new OnlineClient();
 let remoteInputs = new Map<string, PlayerInput>();
 let myOnlineSlotId: string | null = null;
 let inOnlineMatch = false;
+let isOnlineHost = false;
 
 const resetMatch = (mode: GameMode = engine.mode) => {
   ai.reset();
   engine.reset(mode);
 };
-input.onResetRequested = () => resetMatch(engine.mode);
+const handleResetRequest = () => {
+  if (inOnlineMatch) {
+    if (isOnlineHost) online.restartMatch();
+    return;
+  }
+  resetMatch(engine.mode);
+};
+input.onResetRequested = handleResetRequest;
 input.onToggleCameraRequested = () => {
   const p1 = engine.getFighter('p1');
   const next = scene3d.toggleCameraMode(p1);
@@ -58,13 +66,18 @@ const CYCLE_FORMS = [
 ] as const;
 
 const hud = new Hud(hudRoot, {
-  onSelectMode: (mode) => resetMatch(mode),
-  onReset: () => resetMatch(engine.mode),
+  onSelectMode: (mode) => {
+    if (inOnlineMatch) return;
+    resetMatch(mode);
+  },
+  onReset: handleResetRequest,
   onToggleMute: (muted) => sfx.setMuted(muted),
   onToggleCamera: () => input.onToggleCameraRequested?.(),
   onStartLocal: (mode, diff) => {
     inOnlineMatch = false;
+    isOnlineHost = false;
     online.disconnect();
+    hud.setMatchControlState(false, false);
     ai.clearSlotOverrides();
     ai.setDifficulty(diff);
     hud.syncDifficultyBtn(diff);
@@ -79,11 +92,20 @@ const hud = new Hud(hudRoot, {
   onOnlineStart: () => {
     online.startMatch();
   },
+  onOnlineRestart: () => {
+    if (isOnlineHost) online.restartMatch();
+  },
+  onOnlineReturnLobby: () => {
+    if (isOnlineHost) online.returnToLobby();
+  },
   onOnlineSetBot: (slotId, enabled, diff) => {
     online.setBot(slotId, enabled, diff);
   },
   onOnlineSwitchSlot: (slotId) => {
     online.switchToSlot(slotId);
+  },
+  onOnlineSetStartConfig: (startAdvanced, slotId, startForm) => {
+    online.setStartConfig(startAdvanced, slotId, startForm);
   },
   onCycleDifficulty: () => {
     const order: AiDifficulty[] = ['rookie', 'normal', 'hard'];
@@ -129,11 +151,22 @@ let lastTime = performance.now();
 let accumulator = 0;
 
 online.onRoomUpdate = (state) => {
+  isOnlineHost = Boolean(state && state.hostId === online.clientId);
   hud.setOnlineState(state, online.clientId, online.errorText);
+  hud.setMatchControlState(inOnlineMatch, isOnlineHost);
+};
+online.onReturnLobby = (room) => {
+  inOnlineMatch = false;
+  remoteInputs.clear();
+  isOnlineHost = room.hostId === online.clientId;
+  hud.setMatchControlState(false, isOnlineHost);
+  hud.setOnlineState(room, online.clientId, '');
+  hud.openLobby();
 };
 online.onMatchStart = (payload) => {
   inOnlineMatch = true;
   remoteInputs.clear();
+  isOnlineHost = Boolean(online.roomState && online.roomState.hostId === online.clientId);
   ai.clearSlotOverrides();
   for (const s of payload.slots) {
     if (s.kind === 'bot' && s.diff) {
@@ -142,8 +175,26 @@ online.onMatchStart = (payload) => {
   }
   const mine = payload.slots.find((s) => s.clientId === online.clientId);
   myOnlineSlotId = mine?.slotId ?? 'p1';
+  hud.setMatchControlState(true, isOnlineHost);
   hud.closeLobby();
   resetMatch(payload.mode);
+  for (const f of engine.fighters) {
+    f.isPlayerControlled = f.id === myOnlineSlotId;
+    if (payload.startAdvanced) {
+      const slot = payload.slots.find((s) => s.slotId === f.id);
+      const sf = slot?.startForm ?? 'mortal';
+      if (sf && sf !== 'mortal') {
+        f.form = sf;
+        f.evoTier = sf.endsWith('_2') ? 2 : 1;
+        f.resonance = f.evoTier === 1 ? 100 : 0;
+        f.canTriggerEvo = false;
+        f.skill1Cooldown = 0;
+        f.skill2Cooldown = 0;
+        f.skill3Cooldown = 0;
+        f.skill4Cooldown = 0;
+      }
+    }
+  }
 };
 online.onRemoteInput = (slotId, _tick, inp) => {
   if (slotId !== myOnlineSlotId) {

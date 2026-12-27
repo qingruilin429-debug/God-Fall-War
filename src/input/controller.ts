@@ -19,21 +19,25 @@ import type { PlayerInput } from '../sim/types';
  *  D-Pad ↓(13): Reset / refresh match (training arena!)
  *  Right Stick: Rotate camera smoothly when in Free camera mode
  *
- * Keyboard fallback (for testing without a controller):
- *  WASD       : Move / side-step
- *  J          : A (Normal 3-hit)
- *  U / I / O  : X (技1) / Y (技2) / B (技3)
- *  Space/Shift: LT (Dodge / Wake-up)
- *  Tab        : LB (Switch target)
- *  E          : RT (技4 进化专属搓招)
- *  F / V      : L3 (按下左摇杆 → 变身进化 QTE)
- *  R          : R3 (按下右摇杆 → 回退重选职业，保留满充能!)
- *  C          : Toggle camera mode (Locked <-> Free)
- *  Backspace  : Refresh / Reset match
+ * Keyboard mapping (ergonomic layout, auto-detected):
+ *  WASD / ↑↓←→ : Move / side-step
+ *  J           : A (Normal 3-hit)
+ *  U / K       : X (技1 远程)
+ *  I           : Y (技2 弹反，可长按)
+ *  O / L       : B (技3 突进)
+ *  Space/Shift : LT (闪避 / 起身)
+ *  R           : RT (大招)
+ *  Q           : L3 (变身进化 QTE)
+ *  F / V       : R3 (回退重选职业，保留满充能!)
+ *  Tab / E     : LB (切换锁定目标)
+ *  G / Z       : D-Pad → (开关敌人锁定)
+ *  C           : D-Pad ↑ (切换锁定/自由视角)
+ *  Backspace   : D-Pad ↓ (刷新 / 重开)
  */
 export class InputManager {
   public gamepadConnected = false;
   public gamepadName = '';
+  public activeDevice: 'keyboard' | 'gamepad' = 'keyboard';
   public rightStickX = 0;
   public rightStickY = 0;
   public onResetRequested?: () => void;
@@ -61,9 +65,14 @@ export class InputManager {
       }
     });
     window.addEventListener('keydown', (e) => {
+      const target = e.target as HTMLElement | null;
+      if (target && (target.tagName === 'INPUT' || target.tagName === 'TEXTAREA' || target.isContentEditable)) {
+        return;
+      }
       if (['Tab', 'Space', 'ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.code)) {
         e.preventDefault();
       }
+      this.activeDevice = 'keyboard';
       if (!this.keyDown.has(e.code)) {
         this.keyPressedQueue.add(e.code);
       }
@@ -129,22 +138,22 @@ export class InputManager {
     inp.moveX = kx;
     inp.moveY = ky;
     inp.pressA = this.consumeKey('KeyJ');
-    inp.pressX = this.consumeKey('KeyU');
+    inp.pressX = this.consumeKey('KeyU') || this.consumeKey('KeyK');
     inp.pressY = this.consumeKey('KeyI');
     inp.holdY = this.keyDown.has('KeyI');
-    inp.pressB = this.consumeKey('KeyO');
-    inp.pressLT = this.consumeKey('Space') || this.consumeKey('ShiftLeft') || this.consumeKey('KeyL');
-    inp.pressLB = this.consumeKey('Tab');
-    inp.pressRT = this.consumeKey('KeyE');
-    inp.pressL3 = this.consumeKey('KeyF') || this.consumeKey('KeyV');
-    inp.pressR3 = this.consumeKey('KeyR');
+    inp.pressB = this.consumeKey('KeyO') || this.consumeKey('KeyL');
+    inp.pressLT = this.consumeKey('Space') || this.consumeKey('ShiftLeft');
+    inp.pressLB = this.consumeKey('Tab') || this.consumeKey('KeyE');
+    inp.pressRT = this.consumeKey('KeyR');
+    inp.pressL3 = this.consumeKey('KeyQ');
+    inp.pressR3 = this.consumeKey('KeyF') || this.consumeKey('KeyV');
     if (this.consumeKey('Backspace')) {
       this.onResetRequested?.();
     }
     if (this.consumeKey('KeyC')) {
       this.onToggleCameraRequested?.();
     }
-    if (this.consumeKey('KeyQ')) {
+    if (this.consumeKey('KeyG') || this.consumeKey('KeyZ')) {
       this.onToggleLockRequested?.();
     }
 
@@ -160,6 +169,7 @@ export class InputManager {
       if (Math.hypot(lx, ly) > 0) {
         inp.moveX = lx;
         inp.moveY = ly;
+        this.activeDevice = 'gamepad';
       }
 
       const pressed = (idx: number, threshold = 0.35): boolean => {
@@ -167,6 +177,7 @@ export class InputManager {
         const isDown = Boolean(b && (b.pressed || b.value > threshold));
         const wasDown = Boolean(this.prevButtons[idx]);
         this.prevButtons[idx] = isDown;
+        if (isDown && !wasDown) this.activeDevice = 'gamepad';
         return isDown && !wasDown;
       };
 

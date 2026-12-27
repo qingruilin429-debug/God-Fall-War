@@ -1,6 +1,6 @@
 import type { LobbySlot, RoomStateMsg } from '../net/onlineClient';
 import { COMBO_ROUTES, EVO_SEGMENTS_REQUIRED, FORMS } from '../sim/data';
-import type { AiDifficulty, FighterState, GameMode, QtePrompt, SimEvent } from '../sim/types';
+import type { AiDifficulty, FighterState, FormId, GameMode, QtePrompt, SimEvent } from '../sim/types';
 
 interface FloatingText {
   x: number;
@@ -31,9 +31,24 @@ export interface HudCallbacks {
   onCreateOnline: (serverUrl: string, mode: '1v1' | '2v2', name: string) => void;
   onJoinOnline: (serverUrl: string, roomId: string, name: string) => void;
   onOnlineStart: () => void;
+  onOnlineRestart: () => void;
+  onOnlineReturnLobby: () => void;
   onOnlineSetBot: (slotId: string, enabled: boolean, diff: AiDifficulty) => void;
   onOnlineSwitchSlot: (slotId: string) => void;
+  onOnlineSetStartConfig: (startAdvanced?: boolean, slotId?: string, startForm?: FormId) => void;
 }
+
+const START_FORM_OPTIONS: { value: FormId; label: string }[] = [
+  { value: 'mortal', label: '素体' },
+  { value: 'prometheus_1', label: '火神·1阶' },
+  { value: 'zeus_1', label: '雷神·1阶' },
+  { value: 'poseidon_1', label: '海神·1阶' },
+  { value: 'hecate_1', label: '巫神·1阶' },
+  { value: 'prometheus_2', label: '火神·2阶' },
+  { value: 'zeus_2', label: '雷神·2阶' },
+  { value: 'poseidon_2', label: '海神·2阶' },
+  { value: 'hecate_2', label: '巫神·2阶' },
+];
 
 const KEY_HINT: Record<string, string> = {
   A: 'J (手柄A)',
@@ -91,6 +106,12 @@ export class Hud {
   private onlineState: RoomStateMsg | null = null;
   private onlineError = '';
   private onlineClientId: string | null = null;
+  private inOnlineMatch = false;
+  private isOnlineHost = false;
+  private lobbyBtn!: HTMLButtonElement;
+  private resetBtn!: HTMLButtonElement;
+  private winRetryBtn!: HTMLButtonElement;
+  private winLobbyBtn!: HTMLButtonElement;
   private activeDevice: 'keyboard' | 'gamepad' = 'keyboard';
   private cb: HudCallbacks;
   private flashAlpha = 0;
@@ -177,19 +198,48 @@ export class Hud {
     this.winLayer = this.root.querySelector('.win-overlay')!;
     this.winLayer.innerHTML = `
       <div class="win-title"></div>
-      <button class="btn active" style="font-size:16px;padding:10px 26px" id="win-retry">再来一局</button>
+      <div style="display:flex;gap:12px">
+        <button class="btn active" style="font-size:16px;padding:10px 26px" id="win-retry">再来一局</button>
+        <button class="btn" style="font-size:16px;padding:10px 26px" id="win-lobby">回到选队</button>
+      </div>
     `;
-    this.winLayer.querySelector('#win-retry')?.addEventListener('click', () => cb.onReset());
+    this.winRetryBtn = this.winLayer.querySelector('#win-retry')!;
+    this.winLobbyBtn = this.winLayer.querySelector('#win-lobby')!;
+    this.winRetryBtn.addEventListener('click', () => {
+      if (this.inOnlineMatch) {
+        if (this.isOnlineHost) cb.onOnlineRestart();
+      } else {
+        cb.onReset();
+      }
+    });
+    this.winLobbyBtn.addEventListener('click', () => {
+      if (this.inOnlineMatch) {
+        if (this.isOnlineHost) cb.onOnlineReturnLobby();
+      } else {
+        this.openLobby();
+      }
+    });
 
     this.modeTrainBtn.onclick = () => cb.onSelectMode('training');
     this.mode1Btn.onclick = () => cb.onSelectMode('1v1');
     this.mode2Btn.onclick = () => cb.onSelectMode('2v2');
-    this.root.querySelector('[data-action="lobby"]')!.addEventListener('click', () => {
-      this.lobbyOpen = true;
-      this.renderLobby();
+    this.lobbyBtn = this.root.querySelector('[data-action="lobby"]')!;
+    this.resetBtn = this.root.querySelector('[data-action="rst"]')!;
+    this.lobbyBtn.addEventListener('click', () => {
+      if (this.inOnlineMatch) {
+        if (this.isOnlineHost) cb.onOnlineReturnLobby();
+        return;
+      }
+      this.openLobby();
     });
     this.renderLobby();
-    this.root.querySelector('[data-action="rst"]')!.addEventListener('click', () => cb.onReset());
+    this.resetBtn.addEventListener('click', () => {
+      if (this.inOnlineMatch) {
+        if (this.isOnlineHost) cb.onOnlineRestart();
+        return;
+      }
+      cb.onReset();
+    });
     this.root.querySelector('[data-action="res"]')!.addEventListener('click', () => cb.onGrantResonance());
     this.root.querySelector('[data-action="form"]')!.addEventListener('click', () => cb.onCycleForm());
     this.root.querySelector('[data-action="cam"]')!.addEventListener('click', () => cb.onToggleCamera());
@@ -318,6 +368,28 @@ export class Hud {
     this.diffBtn.classList.toggle('active', diff === 'hard');
   }
 
+  public setMatchControlState(inOnline: boolean, isHost: boolean): void {
+    this.inOnlineMatch = inOnline;
+    this.isOnlineHost = isHost;
+    const locked = inOnline && !isHost;
+    this.lobbyBtn.textContent = inOnline ? (isHost ? '回到选队' : '选队(房主)') : '大厅';
+    this.lobbyBtn.disabled = locked;
+    this.resetBtn.textContent = inOnline ? (isHost ? '重开' : '重开(房主)') : '重开';
+    this.resetBtn.disabled = locked;
+    this.winRetryBtn.textContent = inOnline ? (isHost ? '再来一局' : '等待房主重开') : '再来一局';
+    this.winRetryBtn.disabled = locked;
+    this.winLobbyBtn.textContent = inOnline ? (isHost ? '回到选队' : '等待房主') : '回到选队';
+    this.winLobbyBtn.disabled = locked;
+    this.modeTrainBtn.disabled = inOnline;
+    this.mode1Btn.disabled = inOnline;
+    this.mode2Btn.disabled = inOnline;
+  }
+
+  public openLobby(): void {
+    this.lobbyOpen = true;
+    this.renderLobby();
+  }
+
   public setOnlineState(state: RoomStateMsg | null, clientId: string | null, err = ''): void {
     this.onlineState = state;
     this.onlineClientId = clientId;
@@ -350,11 +422,22 @@ export class Hud {
       return `<div class="slot-row"><span>敌方A · ${diffName[this.lobbyBotDiff]}</span><span style="color:#fb7185">AI</span></div><div class="slot-row"><span>敌方B · ${diffName[this.lobbyBotDiff]}</span><span style="color:#fb7185">AI</span></div>`;
     };
 
+    const startAdv = Boolean(room?.startAdvanced);
+    const formLabel = (id: FormId) => START_FORM_OPTIONS.find((o) => o.value === id)?.label ?? '素体';
+
     const renderOnlineSlots = (team: 0 | 1) => {
       if (!room) return `<div class="slot-row" style="color:#94a3b8">请先创建或加入房间</div>`;
       return room.slots
         .filter((s: LobbySlot) => s.team === team)
         .map((s: LobbySlot) => {
+          const sf = (s.startForm ?? 'mortal') as FormId;
+          const formPick = startAdv
+            ? isHost
+              ? `<select class="lobby-input" style="padding:2px 4px;font-size:11px;min-width:86px" data-slot-form="${s.slotId}">
+                  ${START_FORM_OPTIONS.map((o) => `<option value="${o.value}" ${o.value === sf ? 'selected' : ''}>${o.label}</option>`).join('')}
+                </select>`
+              : `<span style="font-size:11px;color:#fde047">${formLabel(sf)}</span>`
+            : '';
           const badge =
             s.kind === 'human'
               ? `<span style="color:#38bdf8">${s.clientId === this.onlineClientId ? '你' : '玩家'}</span>`
@@ -368,7 +451,7 @@ export class Hud {
                 : isHost
                   ? `<button class="btn" data-slot-addbot="${s.slotId}">+ ${diffName[this.lobbyBotDiff]}人机</button>`
                   : `<button class="btn" data-slot-move="${s.slotId}">换到此队</button>`;
-          return `<div class="slot-row"><span>${s.name}</span>${badge}</div>`;
+          return `<div class="slot-row" style="gap:6px"><span style="flex:1">${s.name}</span>${formPick}${badge}</div>`;
         })
         .join('');
     };
@@ -415,7 +498,16 @@ export class Hud {
             <button class="btn active" data-lobby="create">创建 ${this.onlineCreateMode} 房间</button>
             <button class="btn" data-lobby="join">加入</button>
           </div>
-          ${room ? `<div style="font-size:12px;color:#fde047">当前房间号: <strong>${room.roomId}</strong> (${room.mode}) · ${isHost ? '你是房主' : '等待房主开始'}</div>` : ''}
+          ${
+            room
+              ? `<div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;font-size:12px">
+                  <span style="color:#fde047">房间号: <strong>${room.roomId}</strong> (${room.mode}) · ${isHost ? '你是房主' : '等待房主开始'}</span>
+                  <span style="color:#94a3b8;margin-left:6px">开局形态:</span>
+                  <button class="btn ${!startAdv ? 'active' : ''}" data-start-adv="0" ${isHost ? '' : 'disabled'}>素体开局</button>
+                  <button class="btn ${startAdv ? 'active' : ''}" data-start-adv="1" ${isHost ? '' : 'disabled'}>转职开局</button>
+                </div>`
+              : ''
+          }
           ${this.onlineError ? `<div style="font-size:12px;color:#fb7185">${this.onlineError}</div>` : ''}
         `
             : ''
@@ -485,6 +577,19 @@ export class Hud {
           this.syncDifficultyBtn(d);
           this.renderLobby();
         }
+      });
+    });
+    this.lobbyOverlay.querySelectorAll('[data-start-adv]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const adv = el.getAttribute('data-start-adv') === '1';
+        this.cb.onOnlineSetStartConfig(adv);
+      });
+    });
+    this.lobbyOverlay.querySelectorAll('[data-slot-form]').forEach((el) => {
+      el.addEventListener('change', () => {
+        const slotId = el.getAttribute('data-slot-form')!;
+        const val = (el as HTMLSelectElement).value as FormId;
+        this.cb.onOnlineSetStartConfig(undefined, slotId, val);
       });
     });
     this.lobbyOverlay.querySelectorAll('[data-slot-bot-diff]').forEach((el) => {
