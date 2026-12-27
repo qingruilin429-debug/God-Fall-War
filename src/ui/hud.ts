@@ -73,6 +73,10 @@ export class Hud {
   private lobbyMode: GameMode = 'training';
   private lobbyBotDiff: AiDifficulty = 'rookie';
   private lobbyOnlineMode = false;
+  private onlineCreateMode: '1v1' | '2v2' = '2v2';
+  private onlineServerUrl = 'wss://god-fall-war.onrender.com';
+  private onlineCustomUrl = false;
+  private onlineRoomCode = '';
   private onlineState: RoomStateMsg | null = null;
   private onlineError = '';
   private onlineClientId: string | null = null;
@@ -357,10 +361,22 @@ export class Hud {
         ${
           isOnline
             ? `
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:12px;color:#94a3b8">服务器:</span>
+            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'wss://god-fall-war.onrender.com' ? 'active' : ''}" data-srv-preset="wss://god-fall-war.onrender.com">公网服务器 (wss://god-fall-war.onrender.com)</button>
+            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'ws://localhost:8080' ? 'active' : ''}" data-srv-preset="ws://localhost:8080">本地测试 (ws://localhost:8080)</button>
+            <button class="btn ${this.onlineCustomUrl ? 'active' : ''}" data-srv-custom="1">自定义</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+            <span style="font-size:12px;color:#94a3b8">房间人数:</span>
+            <button class="btn ${this.onlineCreateMode === '1v1' ? 'active' : ''}" data-online-mode="1v1" ${room ? 'disabled' : ''}>1v1 房间</button>
+            <button class="btn ${this.onlineCreateMode === '2v2' ? 'active' : ''}" data-online-mode="2v2" ${room ? 'disabled' : ''}>2v2 房间</button>
+            <span style="font-size:11px;color:#64748b">${room ? '（已进房，创建新房可切换）' : '选好模式后直接点「创建房间」'}</span>
+          </div>
           <div class="online-bar">
-            <input class="lobby-input" id="srv-url" value="ws://localhost:8080" placeholder="wss://你的服务器域名" />
-            <input class="lobby-input" id="room-code" value="${room?.roomId ?? ''}" placeholder="输入房间号" />
-            <button class="btn active" data-lobby="create">创建房间</button>
+            ${this.onlineCustomUrl ? `<input class="lobby-input" id="srv-url" value="${this.onlineServerUrl}" placeholder="输入 wss:// 自定义服务器地址" />` : ''}
+            <input class="lobby-input" id="room-code" value="${room?.roomId ?? this.onlineRoomCode}" placeholder="加入时填房间号" />
+            <button class="btn active" data-lobby="create">创建 ${this.onlineCreateMode} 房间</button>
             <button class="btn" data-lobby="join">加入</button>
           </div>
           ${room ? `<div style="font-size:12px;color:#fde047">当前房间号: <strong>${room.roomId}</strong> (${room.mode}) · ${isHost ? '你是房主' : '等待房主开始'}</div>` : ''}
@@ -395,6 +411,35 @@ export class Hud {
         this.renderLobby();
       });
     });
+    this.lobbyOverlay.querySelectorAll('[data-srv-preset]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const preset = el.getAttribute('data-srv-preset');
+        if (preset) {
+          this.onlineCustomUrl = false;
+          this.onlineServerUrl = preset;
+          this.renderLobby();
+        }
+      });
+    });
+    this.lobbyOverlay.querySelector('[data-srv-custom]')?.addEventListener('click', () => {
+      this.onlineCustomUrl = true;
+      this.renderLobby();
+    });
+    this.lobbyOverlay.querySelectorAll('[data-online-mode]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const m = el.getAttribute('data-online-mode');
+        if (m === '1v1' || m === '2v2') {
+          this.onlineCreateMode = m;
+          this.renderLobby();
+        }
+      });
+    });
+    this.lobbyOverlay.querySelector('#srv-url')?.addEventListener('input', (ev) => {
+      this.onlineServerUrl = (ev.target as HTMLInputElement).value;
+    });
+    this.lobbyOverlay.querySelector('#room-code')?.addEventListener('input', (ev) => {
+      this.onlineRoomCode = (ev.target as HTMLInputElement).value.toUpperCase();
+    });
     this.lobbyOverlay.querySelector('[data-lobby="diff"]')?.addEventListener('click', () => {
       const order: AiDifficulty[] = ['rookie', 'normal', 'hard'];
       this.lobbyBotDiff = order[(order.indexOf(this.lobbyBotDiff) + 1) % order.length];
@@ -405,12 +450,17 @@ export class Hud {
       this.cb.onStartLocal(this.lobbyMode, this.lobbyBotDiff);
     });
     this.lobbyOverlay.querySelector('[data-lobby="create"]')?.addEventListener('click', () => {
-      const url = (this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement).value.trim() || 'ws://localhost:8080';
-      this.cb.onCreateOnline(url, this.lobbyMode === '2v2' ? '2v2' : '1v1', '玩家');
+      const urlInput = this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement | null;
+      const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://god-fall-war.onrender.com';
+      this.onlineServerUrl = url;
+      this.cb.onCreateOnline(url, this.onlineCreateMode, '玩家');
     });
     this.lobbyOverlay.querySelector('[data-lobby="join"]')?.addEventListener('click', () => {
-      const url = (this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement).value.trim() || 'ws://localhost:8080';
+      const urlInput = this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement | null;
+      const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://god-fall-war.onrender.com';
       const code = (this.lobbyOverlay.querySelector('#room-code') as HTMLInputElement).value.trim().toUpperCase();
+      this.onlineServerUrl = url;
+      this.onlineRoomCode = code;
       if (code) this.cb.onJoinOnline(url, code, '玩家');
     });
     this.lobbyOverlay.querySelector('[data-lobby="online-start"]')?.addEventListener('click', () => {
