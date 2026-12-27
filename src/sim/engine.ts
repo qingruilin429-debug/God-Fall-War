@@ -374,14 +374,29 @@ export class GameEngine {
     }
 
     if (this.hitstopFrames > 0) {
+      // Keep pre-input combo queue LIVE during hitstop freeze frames (SF6 / DMC style)!
+      for (const f of this.fighters) {
+        const fi = inputs[f.id];
+        if (fi && (f.state === 'attack' || f.state === 'recovery' || f.state === 'dodge' || f.state === 'idle' || f.state === 'move')) {
+          this.bufferComboInput(f, fi);
+        }
+      }
       this.hitstopFrames--;
       return;
     }
 
     if (this.slowMoFrames > 0) {
       this.slowMoFrames--;
-      // Run simulation at half rate during dramatic slow-mo flash
-      if (this.tick % 2 === 1) return;
+      // Run simulation at half rate during dramatic slow-mo flash (still buffer inputs!)
+      if (this.tick % 2 === 1) {
+        for (const f of this.fighters) {
+          const fi = inputs[f.id];
+          if (fi && (f.state === 'attack' || f.state === 'recovery' || f.state === 'dodge' || f.state === 'idle' || f.state === 'move')) {
+            this.bufferComboInput(f, fi);
+          }
+        }
+        return;
+      }
     }
 
     if (this.roundStartTimer > 0) {
@@ -1091,7 +1106,8 @@ export class GameEngine {
           f.stateFrame = 0;
         } else if (f.stateFrame >= 7 && f.counterWindow > 0) {
           // Allow instant cancel out of perfect dodge into counter skill dial!
-          if (!this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true)) {
+          const hadQ = Boolean(f.comboInputQueue && f.comboInputQueue.length > 0);
+          if (!this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true) && !hadQ) {
             this.bufferComboInput(f, inp);
           }
         } else {
@@ -1115,11 +1131,14 @@ export class GameEngine {
         }
         // If this was an ON-route cancel recovery, allow zero-lag next attack!
         if (!f.offRouteRecovery) {
+          const hadQ = Boolean(f.comboInputQueue && f.comboInputQueue.length > 0);
           if (this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true)) {
             return;
           }
+          if (!hadQ) this.bufferComboInput(f, inp);
+        } else {
+          this.bufferComboInput(f, inp);
         }
-        this.bufferComboInput(f, inp);
         if (f.stateFrame >= f.stateDuration) {
           f.state = 'idle';
           f.stateFrame = 0;
@@ -1271,12 +1290,15 @@ export class GameEngine {
     const dirMod = this.getDirMod(inp.moveX, inp.moveY);
     const isCounter = f.counterWindow > 0;
 
-    // Pull next button from the 8-key pre-input combo queue when no fresh button is pressed on this exact frame!
+    // Strict FIFO pre-input queue: NEVER let a fresh key jump ahead of earlier queued keys!
+    // If anything is already queued, append live presses to the tail first, then ALWAYS pop the head.
     let effInp = inp;
     let fromQueue = false;
-    if (!inp.pressA && !inp.pressX && !inp.pressY && !inp.pressB && f.comboInputQueue && f.comboInputQueue.length > 0) {
-      const nextBtn = f.comboInputQueue.shift()!;
-      f.comboInputTimer = f.comboInputQueue.length > 0 ? 150 : 0;
+    const hasQueue = Boolean(f.comboInputQueue && f.comboInputQueue.length > 0);
+    if (hasQueue) {
+      this.bufferComboInput(f, inp);
+      const nextBtn = f.comboInputQueue!.shift()!;
+      f.comboInputTimer = f.comboInputQueue!.length > 0 ? 150 : 0;
       effInp = {
         ...inp,
         pressA: nextBtn === 'A',
@@ -1905,11 +1927,14 @@ export class GameEngine {
       f.lastMoveWasOnRoute &&
       !f.pendingAutoFinisher
     ) {
+      const hadQ = Boolean(f.comboInputQueue && f.comboInputQueue.length > 0);
       if (this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true)) {
         return;
       }
+      if (!hadQ) this.bufferComboInput(f, inp);
+    } else {
+      this.bufferComboInput(f, inp);
     }
-    this.bufferComboInput(f, inp);
 
     // Water Dragon Form: ALL skills exit with ZERO recovery lag!
     const dragonNoLag = (f.dragonFormFrames ?? 0) > 0 && form.family === 'water';
