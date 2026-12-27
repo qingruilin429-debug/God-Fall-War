@@ -427,17 +427,23 @@ export class Hud {
 
     const renderOnlineSlots = (team: 0 | 1) => {
       if (!room) return `<div class="slot-row" style="color:#94a3b8">请先创建或加入房间</div>`;
+      const mySlot = room.slots.find((x: LobbySlot) => x.clientId === this.onlineClientId);
       return room.slots
         .filter((s: LobbySlot) => s.team === team)
         .map((s: LobbySlot) => {
           const sf = (s.startForm ?? 'mortal') as FormId;
-          const formPick = startAdv
-            ? isHost
-              ? `<select class="lobby-input" style="padding:2px 4px;font-size:11px;min-width:86px" data-slot-form="${s.slotId}">
-                  ${START_FORM_OPTIONS.map((o) => `<option value="${o.value}" ${o.value === sf ? 'selected' : ''}>${o.label}</option>`).join('')}
-                </select>`
-              : `<span style="font-size:11px;color:#fde047">${formLabel(sf)}</span>`
-            : '';
+          const canPickForm =
+            startAdv &&
+            ((s.kind === 'human' && s.clientId === this.onlineClientId) ||
+              (s.kind === 'bot' && Boolean(mySlot && mySlot.team === s.team)));
+          const formPick =
+            startAdv && s.kind !== 'empty'
+              ? canPickForm
+                ? `<select class="lobby-input" style="padding:2px 4px;font-size:11px;min-width:86px" data-slot-form="${s.slotId}">
+                    ${START_FORM_OPTIONS.map((o) => `<option value="${o.value}" ${o.value === sf ? 'selected' : ''}>${o.label}</option>`).join('')}
+                  </select>`
+                : `<span style="font-size:11px;color:#fde047">${formLabel(sf)}</span>`
+              : '';
           const badge =
             s.kind === 'human'
               ? `<span style="color:#38bdf8">${s.clientId === this.onlineClientId ? '你' : '玩家'}</span>`

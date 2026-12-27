@@ -182,15 +182,25 @@ wss.on('connection', (ws) => {
       return;
     }
 
-    if (msg.type === 'set_start_config' && room.hostId === clientId) {
-      if (typeof msg.startAdvanced === 'boolean') {
+    if (msg.type === 'set_start_config') {
+      let changed = false;
+      if (typeof msg.startAdvanced === 'boolean' && room.hostId === clientId) {
         room.startAdvanced = msg.startAdvanced;
+        changed = true;
       }
       if (msg.slotId && typeof msg.startForm === 'string' && VALID_FORMS.has(msg.startForm)) {
         const slot = room.slots.find((s) => s.slotId === msg.slotId);
-        if (slot) slot.startForm = msg.startForm;
+        const mySlot = room.slots.find((s) => s.clientId === clientId);
+        const canPick =
+          slot &&
+          ((slot.kind === 'human' && slot.clientId === clientId) ||
+            (slot.kind === 'bot' && Boolean(mySlot && mySlot.team === slot.team)));
+        if (canPick) {
+          slot.startForm = msg.startForm;
+          changed = true;
+        }
       }
-      broadcast(room, serializeRoom(room));
+      if (changed) broadcast(room, serializeRoom(room));
       return;
     }
 
