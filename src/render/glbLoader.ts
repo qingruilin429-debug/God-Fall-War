@@ -34,11 +34,11 @@ interface ModelSpec {
 }
 
 const MODEL_SPECS: Record<DeityFamily, ModelSpec> = {
-  mortal: { url: '/models/mortal.glb' },
-  fire: { url: '/models/prometheus.glb' },
-  thunder: { url: '/models/zeus.glb' },
-  water: { url: '/models/poseidon.glb' },
-  witch: { url: '/models/hecate.glb' },
+  mortal: { url: './models/mortal.glb' },
+  fire: { url: './models/prometheus.glb' },
+  thunder: { url: './models/zeus.glb' },
+  water: { url: './models/poseidon.glb' },
+  witch: { url: './models/hecate.glb' },
 };
 
 const PALETTES: Record<DeityFamily, MechaPalette> = {

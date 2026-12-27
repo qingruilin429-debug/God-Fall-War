@@ -23,9 +23,12 @@ let myOnlineSlotId: string | null = null;
 let inOnlineMatch = false;
 let isOnlineHost = false;
 
+let localNickname = '觉醒者';
 const resetMatch = (mode: GameMode = engine.mode) => {
   ai.reset();
   engine.reset(mode);
+  const p1 = engine.getFighter('p1');
+  if (p1 && !inOnlineMatch) p1.name = localNickname;
 };
 const handleResetRequest = () => {
   if (inOnlineMatch) {
@@ -73,9 +76,10 @@ const hud = new Hud(hudRoot, {
   onReset: handleResetRequest,
   onToggleMute: (muted) => sfx.setMuted(muted),
   onToggleCamera: () => input.onToggleCameraRequested?.(),
-  onStartLocal: (mode, diff) => {
+  onStartLocal: (mode, diff, nickname) => {
     inOnlineMatch = false;
     isOnlineHost = false;
+    localNickname = nickname || '觉醒者';
     online.disconnect();
     hud.setMatchControlState(false, false);
     ai.clearSlotOverrides();
@@ -126,6 +130,10 @@ const hud = new Hud(hudRoot, {
     const next = CYCLE_FORMS[(idx + 1) % CYCLE_FORMS.length];
     p1.form = next;
     p1.evoTier = next === 'mortal' ? 0 : next.endsWith('_2') ? 2 : 1;
+    // Remove Witch clones cleanly when switching away from Witch in form preview!
+    if (!next.startsWith('hecate')) {
+      engine.fighters = engine.fighters.filter((c) => !(c.isClone && c.ownerId === p1.id));
+    }
     p1.resonance = 100;
     p1.evoCooldown = 0;
     p1.skill1Cooldown = 0;
@@ -180,8 +188,11 @@ online.onMatchStart = (payload) => {
   resetMatch(payload.mode);
   for (const f of engine.fighters) {
     f.isPlayerControlled = f.id === myOnlineSlotId;
+    const slot = payload.slots.find((s) => s.slotId === f.id);
+    if (slot?.name && slot.kind !== 'empty') {
+      f.name = slot.name;
+    }
     if (payload.startAdvanced) {
-      const slot = payload.slots.find((s) => s.slotId === f.id);
       const sf = slot?.startForm ?? 'mortal';
       if (sf && sf !== 'mortal') {
         f.form = sf;
@@ -202,89 +213,109 @@ online.onRemoteInput = (slotId, _tick, inp) => {
   }
 };
 
+const showCrashBanner = (err: unknown) => {
+  const msg = err instanceof Error ? `${err.name}: ${err.message}\n${err.stack ?? ''}` : String(err);
+  let el = document.getElementById('crash-banner');
+  if (!el) {
+    el = document.createElement('pre');
+    el.id = 'crash-banner';
+    el.style.cssText = 'position:fixed;inset:auto 12px 12px 12px;max-height:42vh;overflow:auto;z-index:9999;background:rgba(127,29,29,0.95);color:#fef2f2;padding:12px 16px;border:2px solid #fca5a5;border-radius:8px;font:12px/1.45 monospace;white-space:pre-wrap;pointer-events:auto;';
+    document.body.appendChild(el);
+  }
+  el.textContent = `[GAME ERROR]\n${msg}`;
+};
+window.addEventListener('error', (e) => showCrashBanner(e.error ?? e.message));
+window.addEventListener('unhandledrejection', (e) => showCrashBanner(e.reason));
+
 function frame(now: number): void {
-  const dt = Math.min(0.05, (now - lastTime) / 1000);
-  lastTime = now;
-  accumulator += dt;
+  try {
+    const dt = Math.min(0.05, (now - lastTime) / 1000);
+    lastTime = now;
+    accumulator += dt;
 
-  while (accumulator >= FIXED_DT) {
-    accumulator -= FIXED_DT;
+    while (accumulator >= FIXED_DT) {
+      accumulator -= FIXED_DT;
 
-    const inputs: Record<string, PlayerInput> = {};
-    for (const f of engine.fighters) {
-      if (inOnlineMatch && f.id === myOnlineSlotId) {
-        const pInp = input.poll();
-        pInp.camYaw = scene3d.getCameraForwardYaw();
-        inputs[f.id] = pInp;
-        online.sendInput(f.id, engine.tick, pInp);
-      } else if (inOnlineMatch && remoteInputs.has(f.id)) {
-        inputs[f.id] = remoteInputs.get(f.id)!;
-      } else if (f.isPlayerControlled && !inOnlineMatch) {
-        const pInp = input.poll();
-        pInp.camYaw = scene3d.getCameraForwardYaw();
-        inputs[f.id] = pInp;
-      } else if (engine.mode === 'training' && !f.isClone) {
-        inputs[f.id] = emptyInput();
-      } else {
-        inputs[f.id] = ai.compute(engine, f);
+      const inputs: Record<string, PlayerInput> = {};
+      for (const f of engine.fighters) {
+        if (inOnlineMatch && f.id === myOnlineSlotId) {
+          const pInp = input.poll();
+          pInp.camYaw = scene3d.getCameraForwardYaw();
+          inputs[f.id] = pInp;
+          online.sendInput(f.id, engine.tick, pInp);
+        } else if (inOnlineMatch && remoteInputs.has(f.id)) {
+          inputs[f.id] = remoteInputs.get(f.id)!;
+        } else if (f.isPlayerControlled && !inOnlineMatch) {
+          const pInp = input.poll();
+          pInp.camYaw = scene3d.getCameraForwardYaw();
+          inputs[f.id] = pInp;
+        } else if (engine.mode === 'training' && !f.isClone) {
+          inputs[f.id] = emptyInput();
+        } else {
+          inputs[f.id] = ai.compute(engine, f);
+        }
       }
-    }
 
-    engine.updateModelHitboxes(scene3d.getModelHitboxes());
-    engine.step(inputs);
-    const events = engine.drainEvents();
-    if (events.length > 0) {
-      scene3d.spawnEvents(events);
-      hud.pushEvents(events);
-      for (const ev of events) {
-        sfx.playEvent(ev.kind, ev.scale ?? 1);
-        if (ev.kind === 'evo_complete' || ev.kind === 'bond_trigger') {
-          input.rumble(0.85, 0.55, 220);
-        } else if (ev.kind === 'hit' || ev.kind === 'launch') {
-          if (ev.fighterId === 'p1' || ev.targetId === 'p1') {
-            input.rumble(ev.kind === 'launch' ? 0.6 : 0.28, 0.2, 80);
+      engine.updateModelHitboxes(scene3d.getModelHitboxes());
+      engine.step(inputs);
+      const events = engine.drainEvents();
+      if (events.length > 0) {
+        scene3d.spawnEvents(events);
+        hud.pushEvents(events);
+        for (const ev of events) {
+          sfx.playEvent(ev.kind, ev.scale ?? 1);
+          if (ev.kind === 'evo_complete' || ev.kind === 'bond_trigger') {
+            input.rumble(0.85, 0.55, 220);
+          } else if (ev.kind === 'hit' || ev.kind === 'launch') {
+            if (ev.fighterId === 'p1' || ev.targetId === 'p1') {
+              input.rumble(ev.kind === 'launch' ? 0.6 : 0.28, 0.2, 80);
+            }
+          } else if (ev.kind === 'perfect_dodge') {
+            if (ev.fighterId === 'p1') input.rumble(0.35, 0.55, 110);
+          } else if (ev.kind === 'cd_blocked') {
+            if (ev.fighterId === 'p1') input.rumble(0.18, 0.35, 65);
           }
-        } else if (ev.kind === 'perfect_dodge') {
-          if (ev.fighterId === 'p1') input.rumble(0.35, 0.55, 110);
-        } else if (ev.kind === 'cd_blocked') {
-          if (ev.fighterId === 'p1') input.rumble(0.18, 0.35, 65);
         }
       }
     }
-  }
 
-  scene3d.rotateFreeCamera(input.rightStickX, input.rightStickY, dt);
-  const cineActive = engine.cinematicTimer > 0 && engine.cinematicFighterId !== null;
-  const cineProgress = cineActive ? 1 - engine.cinematicTimer / engine.cinematicMax : 0;
-  scene3d.render(engine.fighters, engine.shake, dt, engine.projectiles, engine.hazards, engine.minions, {
-    active: cineActive,
-    progress: cineProgress,
-    fighterId: engine.cinematicFighterId,
-    colorHex: engine.cinematicColorHex,
-    family: engine.cinematicFamily,
-  }, engine.lockOnEnabled);
-  hud.update(
-    engine.mode,
-    engine.fighters,
-    engine.winnerTeam,
-    input.gamepadConnected,
-    input.gamepadName,
-    (x, y, z) => scene3d.projectToScreen(x, y, z),
-    () => resetMatch(engine.mode),
-    engine.minions.filter((m) => m.ownerId === 'p1').length,
-    {
+    scene3d.rotateFreeCamera(input.rightStickX, input.rightStickY, dt);
+    const cineActive = engine.cinematicTimer > 0 && engine.cinematicFighterId !== null;
+    const cineProgress = cineActive ? 1 - engine.cinematicTimer / engine.cinematicMax : 0;
+    scene3d.render(engine.fighters, engine.shake, dt, engine.projectiles, engine.hazards, engine.minions, {
       active: cineActive,
-      title: engine.cinematicTitle,
-      sub: engine.cinematicSub,
-      desc: engine.cinematicDesc,
-      colorHex: engine.cinematicColorHex,
       progress: cineProgress,
-    },
-    scene3d.cameraMode,
-    engine.roundStartTimer,
-    engine.startHoldFrames,
-    input.activeDevice,
-  );
+      fighterId: engine.cinematicFighterId,
+      colorHex: engine.cinematicColorHex,
+      family: engine.cinematicFamily,
+    }, engine.lockOnEnabled);
+    hud.update(
+      engine.mode,
+      engine.fighters,
+      engine.winnerTeam,
+      input.gamepadConnected,
+      input.gamepadName,
+      (x, y, z) => scene3d.projectToScreen(x, y, z),
+      () => resetMatch(engine.mode),
+      engine.minions.filter((m) => m.ownerId === 'p1').length,
+      {
+        active: cineActive,
+        title: engine.cinematicTitle,
+        sub: engine.cinematicSub,
+        desc: engine.cinematicDesc,
+        colorHex: engine.cinematicColorHex,
+        progress: cineProgress,
+      },
+      scene3d.cameraMode,
+      engine.roundStartTimer,
+      engine.startHoldFrames,
+      input.activeDevice,
+    );
+  } catch (err) {
+    showCrashBanner(err);
+    console.error('[GAME LOOP ERROR]', err);
+    return;
+  }
 
   requestAnimationFrame(frame);
 }

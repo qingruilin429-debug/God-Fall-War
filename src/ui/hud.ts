@@ -27,7 +27,7 @@ export interface HudCallbacks {
   onToggleMute: (muted: boolean) => void;
   onToggleCamera: () => void;
   onCycleDifficulty: () => AiDifficulty;
-  onStartLocal: (mode: GameMode, diff: AiDifficulty) => void;
+  onStartLocal: (mode: GameMode, diff: AiDifficulty, nickname: string) => void;
   onCreateOnline: (serverUrl: string, mode: '1v1' | '2v2', name: string) => void;
   onJoinOnline: (serverUrl: string, roomId: string, name: string) => void;
   onOnlineStart: () => void;
@@ -99,6 +99,13 @@ export class Hud {
   private lobbyMode: GameMode = 'training';
   private lobbyBotDiff: AiDifficulty = 'rookie';
   private lobbyOnlineMode = false;
+  private playerNickname = (() => {
+    try {
+      return localStorage.getItem('myth_breaker_nickname') || '';
+    } catch {
+      return '';
+    }
+  })();
   private onlineCreateMode: '1v1' | '2v2' = '2v2';
   private onlineServerUrl = 'wss://god-fall-war.onrender.com';
   private onlineCustomUrl = false;
@@ -491,6 +498,10 @@ export class Hud {
           <div class="lobby-title">神陨裂隙 · MYTH BREAKER 3D</div>
           <div class="lobby-sub">选择模式与队伍 · 支持添加人机 & 跨地房间联机（公网 WebSocket/WSS）</div>
         </div>
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
+          <span style="font-size:12px;color:#94a3b8">你的昵称:</span>
+          <input class="lobby-input" id="player-nick" maxlength="12" value="${this.playerNickname.replace(/"/g, '&quot;')}" placeholder="输入昵称（显示在机体上方）" style="max-width:220px" />
+        </div>
         <div class="lobby-tabs">
           <button class="btn ${!isOnline && this.lobbyMode === 'training' ? 'active' : ''}" data-lobby-mode="training">练习场(靶子)</button>
           <button class="btn ${!isOnline && this.lobbyMode === '1v1' ? 'active' : ''}" data-lobby-mode="1v1">本地 1v1</button>
@@ -621,23 +632,45 @@ export class Hud {
         this.cb.onOnlineSetBot(slotId, true, next);
       });
     });
+    const getCleanNick = () => {
+      const nickInput = this.lobbyOverlay.querySelector('#player-nick') as HTMLInputElement | null;
+      const raw = (nickInput ? nickInput.value : this.playerNickname).trim().slice(0, 12);
+      this.playerNickname = raw;
+      try {
+        localStorage.setItem('myth_breaker_nickname', raw);
+      } catch {
+        // ignore storage errors
+      }
+      return raw || '觉醒者';
+    };
+    this.lobbyOverlay.querySelector('#player-nick')?.addEventListener('input', (ev) => {
+      this.playerNickname = (ev.target as HTMLInputElement).value.slice(0, 12);
+      try {
+        localStorage.setItem('myth_breaker_nickname', this.playerNickname);
+      } catch {
+        // ignore
+      }
+    });
     this.lobbyOverlay.querySelector('[data-lobby="local-start"]')?.addEventListener('click', () => {
+      const nick = getCleanNick();
       this.closeLobby();
-      this.cb.onStartLocal(this.lobbyMode, this.lobbyBotDiff);
+      this.cb.onStartLocal(this.lobbyMode, this.lobbyBotDiff, nick);
     });
     this.lobbyOverlay.querySelector('[data-lobby="create"]')?.addEventListener('click', () => {
+      const nick = getCleanNick();
       const urlInput = this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement | null;
       const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://god-fall-war.onrender.com';
       this.onlineServerUrl = url;
-      this.cb.onCreateOnline(url, this.onlineCreateMode, '玩家');
+      this.cb.onCreateOnline(url, this.onlineCreateMode, nick);
     });
     this.lobbyOverlay.querySelector('[data-lobby="join"]')?.addEventListener('click', () => {
+      const nick = getCleanNick();
       const urlInput = this.lobbyOverlay.querySelector('#srv-url') as HTMLInputElement | null;
       const url = (urlInput ? urlInput.value.trim() : this.onlineServerUrl.trim()) || 'wss://god-fall-war.onrender.com';
       const code = (this.lobbyOverlay.querySelector('#room-code') as HTMLInputElement).value.trim().toUpperCase();
       this.onlineServerUrl = url;
       this.onlineRoomCode = code;
-      if (code) this.cb.onJoinOnline(url, code, '玩家');
+      if (code) this.cb.onJoinOnline(url, code, nick);
     });
     this.lobbyOverlay.querySelector('[data-lobby="online-start"]')?.addEventListener('click', () => {
       this.cb.onOnlineStart();
@@ -953,6 +986,21 @@ export class Hud {
         `<div class="float-text" style="left:${p.x}px;top:${p.y}px;color:${fl.color};opacity:${opacity};font-size:${size}px">${fl.text}</div>`,
       );
     }
+    // Overhead world-space nickname badges above every fighter (except clones!)
+    const escapeHtml = (s: string) =>
+      s.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+    for (const f of fighters) {
+      if (f.isClone || f.state === 'ko') continue;
+      const np = project(f.x, f.y + 2.48, f.z);
+      if (!np.visible) continue;
+      const isMe = f.id === player?.id;
+      const borderCol = isMe ? '#fde047' : f.team === 0 ? '#38bdf8' : '#fb7185';
+      const textCol = isMe ? '#fef08a' : f.team === 0 ? '#e0f2fe' : '#ffe4e6';
+      floatHtml.push(
+        `<div class="float-text" style="left:${np.x}px;top:${np.y}px;font-size:11px;font-weight:800;letter-spacing:0.4px;color:${textCol};background:rgba(9,13,28,0.72);border:1px solid ${borderCol}99;padding:1px 7px;border-radius:999px;box-shadow:0 2px 8px rgba(0,0,0,0.45)">${escapeHtml(f.name)}</div>`,
+      );
+    }
+
     // Overhead world-space "结印变身中" warning badge for any opponent/teammate channeling QTE!
     const famShort: Record<string, { label: string; color: string }> = {
       fire: { label: '火', color: '#fb923c' },
