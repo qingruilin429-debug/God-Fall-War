@@ -45,6 +45,7 @@ export type RangedBehavior = 'bolt' | 'meteor' | 'volley' | 'wave' | 'summon';
 export interface ClassSkillOverride {
   name?: string;
   startup?: number;
+  active?: number;
   baseRecovery?: number;
   damage?: number;
   range?: number;
@@ -397,6 +398,7 @@ export interface FighterState {
   lastHitById?: string | null;
   pendingJumpStrike?: { timer: number; targetId: string | null } | null;
   pendingWaterFollowup?: { timer: number; targetId: string; step: number } | null;
+  thunderCharge?: { skill: 'X' | 'B'; frame: number; maxFrames: number } | null;
   inZeusDomain?: boolean;
 }
 

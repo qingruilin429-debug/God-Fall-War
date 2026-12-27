@@ -281,7 +281,7 @@ export const SKILLS: Record<SkillId, SkillDef> = {
     width: 0.76,
     lungeSpeed: 14.4, // 3x sweeping lunge (~1.5 body lengths!)
     knockback: 0.9,
-    hitstun: 66,
+    hitstun: 78,
     launches: false,
     resonanceGain: 10,
     fireAffinity: 1,
@@ -631,6 +631,9 @@ export const CLASS_SKILL_PROFILES: Record<DeityFamily, Partial<Record<SkillId, C
     S1_RANGED: { rangedBehavior: 'bolt', projectileSpeed: 16.5, projectileRadius: 0.9, projectileCount: 1, chainRangedStyle: 'twin' },
   },
   fire: {
+    A1: { damage: 12, range: 2.25, lungeSpeed: 15.5, startup: 9, active: 13 },
+    A2: { damage: 13, range: 2.35, lungeSpeed: 16.2, startup: 7, active: 14 },
+    A3: { damage: 16, range: 2.85, lungeSpeed: 18.5, startup: 20, active: 28 },
     S1_RANGED: {
       name: '窃火陨球 (均衡高伤)',
       startup: 20,
@@ -663,15 +666,18 @@ export const CLASS_SKILL_PROFILES: Record<DeityFamily, Partial<Record<SkillId, C
     },
   },
   thunder: {
+    A1: { damage: 13, range: 2.18, lungeSpeed: 14.5, startup: 10, active: 13 },
+    A2: { damage: 14, range: 2.28, lungeSpeed: 15.2, startup: 8, active: 14 },
+    A3: { damage: 18, range: 2.72, lungeSpeed: 17.0, startup: 22, active: 28 },
     S1_RANGED: {
-      name: '雷掌天光 (0.9s前摇)',
-      startup: 54, // 0.9s clear palm-raise telegraph!
+      name: '雷掌天光 (1.5s蓄力·霸体)',
+      startup: 90, // 1.5s uninterruptible charge window (dodge-cancel refunds 60% CD!)
       baseRecovery: 28,
-      damage: 22,
+      damage: 28,
       colorHex: 0x38bdf8,
       rangedBehavior: 'volley',
-      projectileSpeed: 38.0,
-      projectileRadius: 1.05,
+      projectileSpeed: 42.0,
+      projectileRadius: 1.28,
       projectileCount: 1,
       cooldownFrames: 270, // 4.5s
       chainRangedStyle: 'funnel',
@@ -686,18 +692,21 @@ export const CLASS_SKILL_PROFILES: Record<DeityFamily, Partial<Record<SkillId, C
       cooldownFrames: 0, // 无CD
     },
     S3_DASH: {
-      name: '天雷跃击 (红光1s瞬降)',
-      startup: 60, // 1.0s red-eye warning leap before instant drop!
+      name: '天雷跃击 (1.5s蓄力·红光霸体)',
+      startup: 90, // 1.5s uninterruptible red-eye charge leap (dodge-cancel refunds 60% CD!)
       baseRecovery: 24,
-      damage: 24,
-      range: 5.0,
-      width: 2.6,
+      damage: 30,
+      range: 5.4,
+      width: 2.9,
       lungeSpeed: 4.0,
       colorHex: 0x818cf8,
       cooldownFrames: 288, // 4.8s high-value red-flash skill!
     },
   },
   water: {
+    A1: { damage: 8, range: 2.05, lungeSpeed: 17.8, startup: 6, active: 10 },
+    A2: { damage: 8, range: 2.15, lungeSpeed: 18.6, startup: 5, active: 11 },
+    A3: { damage: 10, range: 2.58, lungeSpeed: 21.0, startup: 14, active: 22 },
     S1_RANGED: {
       name: '定海投枪 (红光1s·僵直1.5s)',
       startup: 60, // 1.0s red-flash warning — ONLY dodgeable with LT!
@@ -732,6 +741,9 @@ export const CLASS_SKILL_PROFILES: Record<DeityFamily, Partial<Record<SkillId, C
     },
   },
   witch: {
+    A1: { damage: 10, range: 2.42, lungeSpeed: 11.5, startup: 8, active: 12 },
+    A2: { damage: 10, range: 2.52, lungeSpeed: 12.0, startup: 6, active: 13 },
+    A3: { damage: 13, range: 2.95, lungeSpeed: 13.5, startup: 17, active: 25 },
     S1_RANGED: {
       name: '冥影分身 (HP20·死后20s CD)',
       startup: 22,
