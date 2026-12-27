@@ -2036,11 +2036,12 @@ export class Scene3D {
       }
 
       if (ev.kind === 'red_flash') {
-        // Crisp red warning gleam (NO blinding flood!)
-        this.spawnArmorSparks(ev.x, ev.y, ev.z, 0xef4444, 10, 0.9);
-        this.flashLight.color.setHex(0xef4444);
+        // Crisp red (unblockable) or electric blue (parryable counter leap) warning gleam!
+        const gc = ev.colorHex || 0xef4444;
+        this.spawnArmorSparks(ev.x, ev.y, ev.z, gc, 12, 1.05);
+        this.flashLight.color.setHex(gc);
         this.flashLight.position.set(ev.x, ev.y, ev.z);
-        this.flashLightIntensity = Math.max(this.flashLightIntensity, 4.2);
+        this.flashLightIntensity = Math.max(this.flashLightIntensity, 5.2);
         continue;
       }
 
@@ -3053,6 +3054,11 @@ export class Scene3D {
       // Red-flash eye/head warning glint during unblockable dodge-only attacks!
       if ((f.redFlashFrames ?? 0) > 0 && (f.redFlashFrames ?? 0) % 6 === 0) {
         this.spawnBurst(f.x, f.y + 1.85, f.z, 0xef4444, 4, 0.72);
+      }
+
+      // Blue-flash warning glint during Perfect-Dodge ABX counter leap (dodgeable & parryable!)
+      if ((f.blueFlashFrames ?? 0) > 0 && (f.blueFlashFrames ?? 0) % 4 === 0) {
+        this.spawnArmorSparks(f.x, f.y + 1.78, f.z, 0x38bdf8, 6, 1.05);
       }
 
       // Thunder X/B 1.5s intense converging lightning charge aura!

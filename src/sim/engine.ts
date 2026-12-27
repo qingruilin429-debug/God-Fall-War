@@ -640,6 +640,7 @@ export class GameEngine {
     }
 
     if ((f.redFlashFrames ?? 0) > 0) f.redFlashFrames!--;
+    if ((f.blueFlashFrames ?? 0) > 0) f.blueFlashFrames!--;
     if (f.thunderCharge) {
       f.thunderCharge.frame = Math.min(f.thunderCharge.maxFrames, f.thunderCharge.frame + 1);
       if (f.state !== 'attack') f.thunderCharge = null;
@@ -682,29 +683,58 @@ export class GameEngine {
         f.stateFrame = 0;
       }
     }
-    // Thunder B: 1.0s red-eye leap -> instant teleport drop strike in front of target!
+    // Thunder B (red-flash) OR Perfect-Dodge ABX first A (blue-flash) leap strike!
+    // If target dodged during the red/blue flash window, strike lands on the EMPTY original pre-dodge position!
     if (f.pendingJumpStrike) {
       f.pendingJumpStrike.timer--;
       if (f.pendingJumpStrike.timer <= 0) {
-        const tgt = this.getFighter(f.pendingJumpStrike.targetId) ?? this.getLivingEnemies(f)[0];
+        const js = f.pendingJumpStrike;
+        const isBlue = Boolean(js.isBlueCounter);
+        const tgt = this.getFighter(js.targetId) ?? this.getLivingEnemies(f)[0];
         f.pendingJumpStrike = null;
         f.thunderCharge = null;
-        if (tgt && tgt.state !== 'ko') {
-          const tx = tgt.x - Math.sin(tgt.yaw) * 1.4;
-          const tz = tgt.z - Math.cos(tgt.yaw) * 1.4;
+        f.blueFlashFrames = 0;
+        const hasLockedSpot = js.lockedX !== undefined && js.lockedZ !== undefined;
+        if (hasLockedSpot) {
+          // Whiffed onto the target's ORIGINAL pre-dodge spot!
+          f.x = Math.max(-ARENA_RADIUS + 0.8, Math.min(ARENA_RADIUS - 0.8, js.lockedX!));
+          f.z = Math.max(-ARENA_RADIUS + 0.8, Math.min(ARENA_RADIUS - 0.8, js.lockedZ!));
+          f.y = 0;
+          f.vy = 0;
+          if (!isBlue) this.spawnLightningHazard(f, f.x, f.z, FORMS[f.form].tier >= 2);
+          this.emit({
+            kind: isBlue ? 'hit' : 'thunder_hazard',
+            x: f.x,
+            y: 1.4,
+            z: f.z,
+            colorHex: isBlue ? 0x38bdf8 : 0x94a3b8,
+            fighterId: f.id,
+            text: '闪避落空!',
+            scale: 1.15,
+          });
+        } else if (tgt && tgt.state !== 'ko') {
+          const tx = tgt.x - Math.sin(tgt.yaw) * 1.35;
+          const tz = tgt.z - Math.cos(tgt.yaw) * 1.35;
           f.x = Math.max(-ARENA_RADIUS + 0.8, Math.min(ARENA_RADIUS - 0.8, tx));
           f.z = Math.max(-ARENA_RADIUS + 0.8, Math.min(ARENA_RADIUS - 0.8, tz));
           f.y = 0;
           f.vy = 0;
           f.yaw = Math.atan2(tgt.x - f.x, tgt.z - f.z);
-          this.spawnLightningHazard(f, tgt.x, tgt.z, FORMS[f.form].tier >= 2);
-          const sDef = resolveSkillDef('S3_DASH', f.form);
-          this.applyHit(f, tgt, sDef, Math.sin(f.yaw), Math.cos(f.yaw), { x: tgt.x, y: 1.35, z: tgt.z });
-          this.emit({ kind: 'thunder_hazard', x: tgt.x, y: 1.6, z: tgt.z, colorHex: 0x38bdf8, fighterId: f.id, text: '天雷降临!', scale: 1.4 });
+          if (!isBlue) {
+            this.spawnLightningHazard(f, tgt.x, tgt.z, FORMS[f.form].tier >= 2);
+            const sDef = resolveSkillDef('S3_DASH', f.form);
+            this.applyHit(f, tgt, sDef, Math.sin(f.yaw), Math.cos(f.yaw), { x: tgt.x, y: 1.35, z: tgt.z });
+            this.emit({ kind: 'thunder_hazard', x: tgt.x, y: 1.6, z: tgt.z, colorHex: 0x38bdf8, fighterId: f.id, text: '天雷降临!', scale: 1.4 });
+          } else {
+            // Blue-flash counter leap A has priority 1 (< Parry 2) -> cleanly blocked & riposted by Y/I parry!
+            const aDef = resolveSkillDef('A1', f.form);
+            this.applyHit(f, tgt, { ...aDef, id: 'A1', isFinisher: false, isCounter: false }, Math.sin(f.yaw), Math.cos(f.yaw), { x: tgt.x, y: 1.35, z: tgt.z });
+            this.emit({ kind: 'hit', x: tgt.x, y: 1.55, z: tgt.z, colorHex: 0x38bdf8, fighterId: f.id, text: '蓝光突袭!', scale: 1.25 });
+          }
         }
         f.state = 'recovery';
         f.stateFrame = 0;
-        f.stateDuration = 16;
+        f.stateDuration = 14;
         f.activeSkill = null;
       }
     }
@@ -1406,8 +1436,34 @@ export class GameEngine {
       return true;
     }
 
-    // 2. Single normal attack button A (3-hit chain A1 -> A2 -> A3, stage remembered for 3.0s = 180f!)
+    // 2. Single normal attack button A:
+    // After Perfect Dodge (counterWindow > 0), the FIRST A of ABX performs a BLUE-FLASH LEAP to enemy's face!
+    // (Blue-flash has priority < Parry so Y/I blocks & ripostes it; dodging during blue-flash grants ABX counter!)
     if (effInp.pressA) {
+      if (isCounter && f.aChainStep === 0 && !f.pendingJumpStrike) {
+        f.aChainStep = 1;
+        f.aChainTimer = 180;
+        f.blueFlashFrames = 26;
+        f.vy = 7.4;
+        f.state = 'attack';
+        f.stateFrame = 0;
+        f.stateDuration = 28;
+        f.activeSkill = 'A1';
+        f.activeStartup = 22;
+        f.pendingJumpStrike = { timer: 22, targetId: f.targetId, isBlueCounter: true };
+        f.counterWindow = Math.max(f.counterWindow, 90);
+        this.emit({
+          kind: 'red_flash',
+          x: f.x,
+          y: f.y + 1.9,
+          z: f.z,
+          colorHex: 0x38bdf8,
+          fighterId: f.id,
+          text: '蓝光! 跃击反打',
+          scale: 1.25,
+        });
+        return true;
+      }
       const nextStep = f.aChainTimer > 0 && f.aChainStep < 3 ? f.aChainStep + 1 : 1;
       const skillId: SkillId = nextStep === 1 ? 'A1' : nextStep === 2 ? 'A2' : 'A3';
       f.aChainStep = nextStep;
@@ -2502,6 +2558,27 @@ export class GameEngine {
             if (!p.hitIds) p.hitIds = [];
             p.hitIds.push(victim.id);
           }
+          // Skill 2 (Y/I) Parry Shield now blocks RANGED attacks too (except red-flash Water spear)!
+          if (victim.parryFrames > 0 && !p.isSpear) {
+            victim.invulnFrames = Math.max(victim.invulnFrames, 24);
+            victim.counterWindow = COUNTER_WINDOW_FRAMES;
+            victim.resonance = Math.min(100, victim.resonance + 16);
+            this.emit({
+              kind: 'parry_success',
+              x: p.isLaserBeam ? victim.x : p.x,
+              y: victim.y + 1.35,
+              z: p.isLaserBeam ? victim.z : p.z,
+              colorHex: 0x38bdf8,
+              fighterId: victim.id,
+              text: '格挡远程!',
+              scale: 1.3,
+            });
+            if (!p.isLaserBeam) {
+              hit = true;
+              hitVictim = null;
+            }
+            break;
+          }
           // Priority rule: 突进B (4) > 远程X (3), EXCEPT if the dash endpoint CANNOT reach any enemy!
           const isDashing =
             victim.state === 'attack' &&
@@ -3170,10 +3247,24 @@ export class GameEngine {
       dz = -fwdZ;
     }
 
-    // Check Perfect Dodge: is an enemy currently attacking nearby?
+    // Check Perfect Dodge: enemy attacking nearby OR flashing RED/BLUE warning!
+    // Dodging during ANY red/blue flash locks the enemy's strike onto f's ORIGINAL pre-dodge position (whiff!)
+    // and grants ABX counter window!
     let perfect = false;
     for (const enemy of this.fighters) {
-      if (enemy.team === f.team || enemy.state !== 'attack' || !enemy.activeSkill) continue;
+      if (enemy.team === f.team || enemy.state === 'ko') continue;
+      if ((enemy.redFlashFrames ?? 0) > 0 || (enemy.blueFlashFrames ?? 0) > 0) {
+        perfect = true;
+        if (enemy.pendingJumpStrike && enemy.pendingJumpStrike.lockedX === undefined) {
+          enemy.pendingJumpStrike.lockedX = f.x;
+          enemy.pendingJumpStrike.lockedZ = f.z;
+        }
+        if (enemy.pendingWaterFollowup && enemy.pendingWaterFollowup.targetId === f.id) {
+          enemy.pendingWaterFollowup = null;
+        }
+        continue;
+      }
+      if (enemy.state !== 'attack' || !enemy.activeSkill) continue;
       const def = resolveSkillDef(enemy.activeSkill, enemy.form);
       const eForm = FORMS[enemy.form];
       const dist = Math.hypot(enemy.x - f.x, enemy.z - f.z);

@@ -393,6 +393,7 @@ export interface FighterState {
   // V2 combat states & cross-elemental reactions
   walkPhase?: number;
   redFlashFrames?: number;
+  blueFlashFrames?: number;
   dragonFormFrames?: number;
   zeusDomainFrames?: number;
   zeusDomainFreeMove?: boolean;
@@ -403,7 +404,13 @@ export interface FighterState {
   lastHitByFamily?: DeityFamily | null;
   lastHitByTimer?: number;
   lastHitById?: string | null;
-  pendingJumpStrike?: { timer: number; targetId: string | null } | null;
+  pendingJumpStrike?: {
+    timer: number;
+    targetId: string | null;
+    isBlueCounter?: boolean;
+    lockedX?: number;
+    lockedZ?: number;
+  } | null;
   pendingWaterFollowup?: { timer: number; targetId: string; step: number } | null;
   thunderCharge?: { skill: 'X' | 'B'; frame: number; maxFrames: number } | null;
   inZeusDomain?: boolean;
