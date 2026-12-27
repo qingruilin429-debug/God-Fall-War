@@ -1011,17 +1011,22 @@ export class GameEngine {
         return;
 
       case 'parry_stance':
-        f.vx *= 0.85;
-        f.vz *= 0.85;
-        f.x += f.vx * FIXED_DT;
-        f.z += f.vz * FIXED_DT;
-        if (inp.pressLT && f.dodgeCooldown <= 0) {
-          f.parryFrames = 0;
-          this.startDodge(f, inp, moveFwdX, moveFwdZ, moveRightX, moveRightZ);
-          return;
+        // Always keep facing the locked target during guard!
+        if (target && (f.isPlayerControlled ? this.lockOnEnabled : true)) {
+          const desiredYaw = Math.atan2(toTargetX, toTargetZ);
+          f.yaw += normalizeAngle(desiredYaw - f.yaw) * 0.38;
         }
         // Parry SUCCESS riposte mode (parryFrames === 0): deflect (0..10f) -> vertical cleave w/ REAL damage (11..19f)!
         if (f.parryFrames === 0 && f.stateDuration > 0) {
+          f.vx *= 0.85;
+          f.vz *= 0.85;
+          f.x += f.vx * FIXED_DT;
+          f.z += f.vz * FIXED_DT;
+          if (inp.pressLT && f.dodgeCooldown <= 0) {
+            f.parryFrames = 0;
+            this.startDodge(f, inp, moveFwdX, moveFwdZ, moveRightX, moveRightZ);
+            return;
+          }
           if (f.stateFrame === 10) {
             f.attackHitIds = [];
             f.vx = fwdX * 14.0;
@@ -1037,6 +1042,32 @@ export class GameEngine {
           } else if (f.stateFrame >= 18) {
             this.handleCombatInputs(f, inp, fwdX, fwdZ, rightX, rightZ, true);
           }
+          return;
+        }
+        // Allow guarded movement (60% speed) while holding Y/I parry!
+        {
+          const gMag = Math.hypot(inp.moveX, inp.moveY);
+          const immobileParry = (f.zeusDomainFrames ?? 0) > 0 && !f.zeusDomainFreeMove;
+          if (gMag > 0.12 && !immobileParry) {
+            const n = Math.min(1, gMag);
+            const gSpd = BASE_MOVE_SPEED * form.moveSpeedMult * 0.6 * n;
+            const mx = moveFwdX * inp.moveY + moveRightX * inp.moveX;
+            const mz = moveFwdZ * inp.moveY + moveRightZ * inp.moveX;
+            const mlen = Math.hypot(mx, mz) || 1;
+            f.vx = (mx / mlen) * gSpd;
+            f.vz = (mz / mlen) * gSpd;
+            f.x += f.vx * FIXED_DT;
+            f.z += f.vz * FIXED_DT;
+          } else {
+            f.vx *= 0.82;
+            f.vz *= 0.82;
+            f.x += f.vx * FIXED_DT;
+            f.z += f.vz * FIXED_DT;
+          }
+        }
+        if (inp.pressLT && f.dodgeCooldown <= 0) {
+          f.parryFrames = 0;
+          this.startDodge(f, inp, moveFwdX, moveFwdZ, moveRightX, moveRightZ);
           return;
         }
         // Held Y stance: release Y early OR hit 2.0s cap -> exit stance cleanly!
@@ -1532,7 +1563,7 @@ export class GameEngine {
 
     // Inside a combo route, Y (S2_PARRY) becomes an OFFENSIVE lunging bash strike (NO passive parry stance)!
     if (!inComboChain && (skillId === 'S2_PARRY' || skillId === 'C2_PARRY')) {
-      f.parryFrames = PARRY_STANCE_FRAMES;
+      f.parryFrames = Math.max(PARRY_STANCE_FRAMES, startup + active + 6);
     } else {
       f.parryFrames = 0;
     }
@@ -1849,8 +1880,36 @@ export class GameEngine {
       }
     }
 
+    // Standalone Y/I parry guard is strictly DEFENSIVE (never whiffs an offensive hitbox before blocking!);
+    // keep parryFrames alive throughout the entire windup & hold + allow slow guarded movement & target tracking!
+    const isStandaloneParry =
+      !f.inComboChain && (f.activeSkill === 'S2_PARRY' || f.activeSkill === 'C2_PARRY');
+    if (isStandaloneParry) {
+      if (inp.holdY && f.parryFrames < 4) f.parryFrames = 4;
+      if (_target && (f.isPlayerControlled ? this.lockOnEnabled : true)) {
+        const dyaw = Math.atan2(_target.x - f.x, _target.z - f.z);
+        f.yaw += normalizeAngle(dyaw - f.yaw) * 0.38;
+      }
+      const gMag = Math.hypot(inp.moveX, inp.moveY);
+      const immobileParry = (f.zeusDomainFrames ?? 0) > 0 && !f.zeusDomainFreeMove;
+      if (gMag > 0.12 && !immobileParry) {
+        const camYaw = inp.camYaw ?? 0;
+        const mfx = Math.sin(camYaw);
+        const mfz = Math.cos(camYaw);
+        const mrx = -mfz;
+        const mrz = mfx;
+        const mx = mfx * inp.moveY + mrx * inp.moveX;
+        const mz = mfz * inp.moveY + mrz * inp.moveX;
+        const mlen = Math.hypot(mx, mz) || 1;
+        const gSpd = BASE_MOVE_SPEED * form.moveSpeedMult * 0.6 * Math.min(1, gMag);
+        f.vx = (mx / mlen) * gSpd;
+        f.vz = (mz / mlen) * gSpd;
+      }
+    }
+
     if (
       !isDashMove &&
+      !isStandaloneParry &&
       f.activeSkill !== 'S1_RANGED' &&
       f.activeSkill !== 'C1_RANGED' &&
       f.stateFrame >= hitStart &&
@@ -1969,6 +2028,7 @@ export class GameEngine {
         this.spawnLightningHazard(f, f.x, f.z, false);
       }
       this.waterStepBonusHitstun.delete(f.id);
+      const wasInCombo = f.inComboChain;
       f.inComboChain = false;
       if (f.pendingAutoFinisher) {
         const fin = f.pendingAutoFinisher;
@@ -1982,7 +2042,7 @@ export class GameEngine {
       if (
         (f.activeSkill === 'S2_PARRY' || f.activeSkill === 'C2_PARRY') &&
         inp.holdY &&
-        f.parryFrames > 0
+        !wasInCombo
       ) {
         // Hold Y to sustain crossed-chest parry guard up to 2.0s (120f total)!
         const holdRemain = Math.max(1, 120 - f.stateDuration);
@@ -2137,7 +2197,41 @@ export class GameEngine {
       const vicBox = this.modelHitboxes.get(victim.id);
       let hit = false;
       let hitPoint: { x: number; y: number; z: number } | undefined;
-      if (def.id === 'FIN_GAMMA') {
+      // Front-facing parry SHIELD FACE check: any normal attack touching the raised guard plane triggers Parry immediately!
+      if (
+        victim.parryFrames > 0 &&
+        !def.isFinisher &&
+        this.getMovePriority(def.id, aForm.family) <= 2
+      ) {
+        const vfx = Math.sin(victim.yaw);
+        const vfz = Math.cos(victim.yaw);
+        const shieldX = victim.x + vfx * 0.52;
+        const shieldZ = victim.z + vfz * 0.52;
+        const shieldY = victim.y + 1.25;
+        const shieldR = 1.48;
+        if (atkBox) {
+          const sd = this.segSegDistClosest(
+            atkBox.gx, atkBox.gy, atkBox.gz,
+            atkBox.tx, atkBox.ty, atkBox.tz,
+            shieldX, shieldY - 0.55, shieldZ,
+            shieldX, shieldY + 0.55, shieldZ,
+          );
+          if (sd.distSq <= shieldR * shieldR) {
+            hit = true;
+            hitPoint = { x: sd.cx, y: sd.cy, z: sd.cz };
+          }
+        }
+        if (!hit) {
+          const adx = attacker.x - shieldX;
+          const adz = attacker.z - shieldZ;
+          const toAtkDist = Math.hypot(adx, adz);
+          if (toAtkDist <= range + 0.65 && (victim.x - attacker.x) * fx + (victim.z - attacker.z) * fz >= -0.25) {
+            hit = true;
+            hitPoint = { x: shieldX, y: shieldY, z: shieldZ };
+          }
+        }
+      }
+      if (!hit && def.id === 'FIN_GAMMA') {
         // Centerline guarantee for Water combo finisher so the final slam never whiffs off-axis!
         const dx = victim.x - attacker.x;
         const dz = victim.z - attacker.z;

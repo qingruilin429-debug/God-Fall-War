@@ -107,7 +107,14 @@ export class Hud {
     }
   })();
   private onlineCreateMode: '1v1' | '2v2' = '2v2';
-  private onlineServerUrl = 'wss://god-fall-war.onrender.com';
+  private onlineServerUrl =
+    typeof window !== 'undefined' &&
+    (window.location.protocol === 'http:' || window.location.protocol === 'https:') &&
+    window.location.hostname !== 'localhost' &&
+    window.location.hostname !== '127.0.0.1' &&
+    !window.location.hostname.endsWith('.vercel.app')
+      ? `${window.location.protocol === 'https:' ? 'wss:' : 'ws:'}//${window.location.host}`
+      : 'wss://frp-sea.com:36857';
   private onlineCustomUrl = false;
   private onlineRoomCode = '';
   private onlineState: RoomStateMsg | null = null;
@@ -513,8 +520,9 @@ export class Hud {
             ? `
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
             <span style="font-size:12px;color:#94a3b8">服务器:</span>
-            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'wss://god-fall-war.onrender.com' ? 'active' : ''}" data-srv-preset="wss://god-fall-war.onrender.com">公网服务器 (wss://god-fall-war.onrender.com)</button>
-            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'ws://localhost:8080' ? 'active' : ''}" data-srv-preset="ws://localhost:8080">本地测试 (ws://localhost:8080)</button>
+            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'wss://frp-sea.com:36857' ? 'active' : ''}" data-srv-preset="wss://frp-sea.com:36857">国内直连 (frp-sea.com:36857)</button>
+            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'wss://god-fall-war.onrender.com' ? 'active' : ''}" data-srv-preset="wss://god-fall-war.onrender.com">海外云端 (Render)</button>
+            <button class="btn ${!this.onlineCustomUrl && this.onlineServerUrl === 'ws://localhost:8080' ? 'active' : ''}" data-srv-preset="ws://localhost:8080">本地测试 (8080)</button>
             <button class="btn ${this.onlineCustomUrl ? 'active' : ''}" data-srv-custom="1">自定义</button>
           </div>
           <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap">
