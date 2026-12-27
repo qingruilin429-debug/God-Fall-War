@@ -127,25 +127,62 @@ export const DEFAULT_GAMEPAD_BINDINGS: GamepadBindings = {
   toggleLock: 15, // →
 };
 
-export function formatGamepadButton(idx: number): string {
-  const map: Record<number, string> = {
-    0: 'A',
-    1: 'B',
-    2: 'X',
-    3: 'Y',
-    4: 'LB',
-    5: 'RB',
-    6: 'LT',
-    7: 'RT',
-    8: 'View',
-    9: 'Menu',
-    10: 'L3',
-    11: 'R3',
-    12: '方向↑',
-    13: '方向↓',
-    14: '方向←',
-    15: '方向→',
-  };
+export type GamepadLayout = 'auto' | 'xbox' | 'ps';
+
+export function detectGamepadStyle(gamepadName: string, pref: GamepadLayout = 'auto'): 'xbox' | 'ps' {
+  if (pref === 'xbox' || pref === 'ps') return pref;
+  const n = gamepadName.toLowerCase();
+  if (
+    n.includes('dualsense') ||
+    n.includes('dualshock') ||
+    n.includes('playstation') ||
+    n.includes('sony') ||
+    n.includes('054c')
+  ) {
+    return 'ps';
+  }
+  return 'xbox';
+}
+
+export function formatGamepadButton(idx: number, style: 'xbox' | 'ps' = 'xbox'): string {
+  const map: Record<number, string> =
+    style === 'ps'
+      ? {
+          0: '✕',
+          1: '○',
+          2: '□',
+          3: '△',
+          4: 'L1',
+          5: 'R1',
+          6: 'L2',
+          7: 'R2',
+          8: 'Create',
+          9: 'Options',
+          10: 'L3',
+          11: 'R3',
+          12: '方向↑',
+          13: '方向↓',
+          14: '方向←',
+          15: '方向→',
+        }
+      : {
+          0: 'A',
+          1: 'B',
+          2: 'X',
+          3: 'Y',
+          4: 'LB',
+          5: 'RB',
+          6: 'LT',
+          7: 'RT',
+          8: 'View',
+          9: 'Menu',
+          10: 'L3',
+          11: 'R3',
+          12: '方向↑',
+          13: '方向↓',
+          14: '方向←',
+          15: '方向→',
+        };
   return map[idx] ?? `键${idx}`;
 }
 
@@ -163,6 +200,7 @@ export class InputManager {
 
   private bindings: KeyBindings = this.loadBindings();
   private gpBindings: GamepadBindings = this.loadGamepadBindings();
+  public gamepadLayoutPref: GamepadLayout = this.loadGamepadLayout();
   private prevButtons: boolean[] = [];
   private gpRebindPrev: boolean[] = [];
   private rStickLatched: -1 | 0 | 1 = 0;
@@ -220,6 +258,29 @@ export class InputManager {
 
   public getGamepadBindings(): GamepadBindings {
     return { ...this.gpBindings };
+  }
+
+  private loadGamepadLayout(): GamepadLayout {
+    try {
+      const v = localStorage.getItem('myth_breaker_gplayout');
+      if (v === 'xbox' || v === 'ps' || v === 'auto') return v;
+    } catch {
+      // ignore
+    }
+    return 'auto';
+  }
+
+  public setGamepadLayout(pref: GamepadLayout): void {
+    this.gamepadLayoutPref = pref;
+    try {
+      localStorage.setItem('myth_breaker_gplayout', pref);
+    } catch {
+      // ignore
+    }
+  }
+
+  public getEffectiveGamepadStyle(): 'xbox' | 'ps' {
+    return detectGamepadStyle(this.gamepadName, this.gamepadLayoutPref);
   }
 
   public setGamepadBinding(action: GamepadAction, btnIdx: number): void {

@@ -1,7 +1,7 @@
 import type { ClassSkillOverride, ComboRouteDef, DeityFamily, FormDef, FormId, SkillDef, SkillId } from './types';
 
 export const ARENA_RADIUS = 13.5;
-export const BASE_MAX_HP = 1000;
+export const BASE_MAX_HP = 2000;
 export const BASE_MOVE_SPEED = 6.2;
 export const FIXED_DT = 1 / 60;
 

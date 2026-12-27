@@ -3,6 +3,7 @@ import {
   formatKeyLabel,
   type GamepadAction,
   type GamepadBindings,
+  type GamepadLayout,
   type KeyAction,
   type KeyBindings,
 } from '../input/controller';
@@ -57,6 +58,9 @@ export interface HudCallbacks {
   onResetGamepadBindings: () => void;
   snapshotGamepadButtons: () => void;
   pollPressedGamepadButton: () => number | null;
+  getGamepadLayout: () => GamepadLayout;
+  getEffectiveGamepadStyle: () => 'xbox' | 'ps';
+  onSetGamepadLayout: (pref: GamepadLayout) => void;
 }
 
 const GP_ACTION_LABELS: { action: GamepadAction; label: string }[] = [
@@ -478,6 +482,8 @@ export class Hud {
       return;
     }
     const isGp = this.keysTab === 'gamepad';
+    const gpStyle = this.cb.getEffectiveGamepadStyle();
+    const gpLayout = this.cb.getGamepadLayout();
     const binds = this.cb.getKeyBindings();
     const gpBinds = this.cb.getGamepadBindings();
     const rows = isGp
@@ -487,7 +493,7 @@ export class Hud {
             <div class="slot-row" style="justify-content:space-between;gap:10px">
               <span>${item.label}</span>
               <button class="btn ${waiting ? 'active' : ''}" data-gp-rebind="${item.action}" style="min-width:108px">
-                ${waiting ? '按手柄按键…' : formatGamepadButton(gpBinds[item.action])}
+                ${waiting ? '按手柄按键…' : formatGamepadButton(gpBinds[item.action], gpStyle)}
               </button>
             </div>`;
         }).join('')
@@ -510,9 +516,17 @@ export class Hud {
           </div>
           <button class="btn" id="keys-close">关闭</button>
         </div>
-        <div style="display:flex;gap:8px">
+        <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center">
           <button class="btn ${!isGp ? 'active' : ''}" data-keys-tab="keyboard">键盘按键</button>
           <button class="btn ${isGp ? 'active' : ''}" data-keys-tab="gamepad">手柄按键</button>
+          ${
+            isGp
+              ? `<span style="margin-left:auto;font-size:11px;color:#94a3b8">图标风格:</span>
+                 <button class="btn ${gpLayout === 'auto' ? 'active' : ''}" data-gp-layout="auto">自动(${gpStyle === 'ps' ? 'PS' : 'Xbox'})</button>
+                 <button class="btn ${gpLayout === 'xbox' ? 'active' : ''}" data-gp-layout="xbox">Xbox</button>
+                 <button class="btn ${gpLayout === 'ps' ? 'active' : ''}" data-gp-layout="ps">DualSense</button>`
+              : ''
+          }
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:6px;max-height:54vh;overflow:auto">${rows}</div>
         <div style="display:flex;justify-content:flex-end;gap:8px">
@@ -520,6 +534,15 @@ export class Hud {
         </div>
       </div>
     `;
+    this.keysOverlay.querySelectorAll('[data-gp-layout]').forEach((el) => {
+      el.addEventListener('click', () => {
+        const pref = el.getAttribute('data-gp-layout') as GamepadLayout;
+        if (pref === 'auto' || pref === 'xbox' || pref === 'ps') {
+          this.cb.onSetGamepadLayout(pref);
+          this.renderKeySettings();
+        }
+      });
+    });
     this.keysOverlay.querySelectorAll('[data-keys-tab]').forEach((el) => {
       el.addEventListener('click', () => {
         this.keysTab = el.getAttribute('data-keys-tab') === 'gamepad' ? 'gamepad' : 'keyboard';
@@ -579,22 +602,41 @@ export class Hud {
     };
   }
 
+  private getGpLabelMap(): Record<string, string> {
+    const gb = this.cb.getGamepadBindings();
+    const st = this.cb.getEffectiveGamepadStyle();
+    return {
+      A: formatGamepadButton(gb.attack, st),
+      X: formatGamepadButton(gb.ranged, st),
+      Y: formatGamepadButton(gb.parry, st),
+      B: formatGamepadButton(gb.dash, st),
+      LT: formatGamepadButton(gb.dodge, st),
+      RT: formatGamepadButton(gb.ult, st),
+    };
+  }
+
+  private getActiveButtonLabelMap(): Record<string, string> {
+    return this.activeDevice === 'keyboard' ? this.getKbLabelMap() : this.getGpLabelMap();
+  }
+
   private renderQteBox(qte: QtePrompt): string {
     const pct = Math.max(0, Math.min(100, (qte.timer / qte.maxTimer) * 100));
     const secLeft = (qte.timer / 60).toFixed(1);
     const cls = qte.kind === 'escape' ? 'escape' : qte.kind === 'bond' ? 'bond' : '';
-    const kbMap = this.getKbLabelMap();
+    const actMap = this.getActiveButtonLabelMap();
     const buttonsHtml = qte.buttons
       .map((b, i) => {
         const state = i < qte.index ? 'done' : i === qte.index ? 'current' : '';
-        const disp = this.activeDevice === 'keyboard' ? (kbMap[b] ?? b) : b;
+        const disp = actMap[b] ?? b;
         return `<div class="qte-key ${state}" title="${KEY_HINT[b] ?? b}">${disp}</div>`;
       })
       .join('');
 
     const b = this.cb.getKeyBindings();
-    const retryHint = this.activeDevice === 'keyboard' ? `按 ${formatKeyLabel(b.evo)}` : '按 L3';
-    const altHint = this.activeDevice === 'keyboard' ? `按 ${kbMap.A}/${kbMap.X}/${kbMap.Y}/${kbMap.B}/${kbMap.LT}` : '按手柄对应键';
+    const gb = this.cb.getGamepadBindings();
+    const st = this.cb.getEffectiveGamepadStyle();
+    const retryHint = this.activeDevice === 'keyboard' ? `按 ${formatKeyLabel(b.evo)}` : `按 ${formatGamepadButton(gb.evo, st)}`;
+    const altHint = `按 ${actMap.A}/${actMap.X}/${actMap.Y}/${actMap.B}/${actMap.LT}`;
     return `
       <div class="qte-box ${cls}">
         <div class="qte-title">${qte.label} <span style="color:#fff;font-size:13px">(${secLeft}s)</span></div>
@@ -1012,11 +1054,13 @@ export class Hud {
     this.mode1Btn.classList.toggle('active', mode === '1v1');
     this.mode2Btn.classList.toggle('active', mode === '2v2');
 
-    const kbMapLive = this.getKbLabelMap();
+    const gpStyleLive = this.cb.getEffectiveGamepadStyle();
+    const gpTag = gpStyleLive === 'ps' ? 'DualSense(PS)' : 'Xbox';
+    const kbMapLive = this.getActiveButtonLabelMap();
     const bindsLive = this.cb.getKeyBindings();
     if (activeDevice === 'gamepad' && gamepadConnected) {
       this.gpPill.classList.add('ok');
-      this.gpPill.textContent = `手柄模式 · ${gamepadName.slice(0, 26)}`;
+      this.gpPill.textContent = `${gpTag} · ${gamepadName.slice(0, 22)} | ${kbMapLive.A} 普攻 | ${kbMapLive.X} 远程 | ${kbMapLive.Y} 格挡 | ${kbMapLive.B} 突进 | ${kbMapLive.LT} 闪避 | ${kbMapLive.RT} 大招`;
     } else {
       this.gpPill.classList.remove('ok');
       this.gpPill.textContent = `键盘模式 · ${formatKeyLabel(bindsLive.up)}${formatKeyLabel(bindsLive.left)}${formatKeyLabel(bindsLive.down)}${formatKeyLabel(bindsLive.right)} 移动 | ${kbMapLive.A} 普攻 | ${kbMapLive.X} 远程 | ${kbMapLive.Y} 格挡 | ${kbMapLive.B} 突进 | ${kbMapLive.RT} 大招 | ${formatKeyLabel(bindsLive.evo)} 变身 | ${kbMapLive.LT} 闪避`;
@@ -1094,7 +1138,7 @@ export class Hud {
       const isKb = this.activeDevice === 'keyboard';
       if (player.comboCount > 1) pills.push(`<span class="pill" style="color:#fde047">${player.comboCount} 连击</span>`);
       if (player.comboInputQueue && player.comboInputQueue.length > 0) {
-        const qText = player.comboInputQueue.map((b) => (isKb ? (kbMapLive[b] ?? b) : b)).join(' → ');
+        const qText = player.comboInputQueue.map((b) => kbMapLive[b] ?? b).join(' → ');
         pills.push(`<span class="pill counter">预输入: ${qText}</span>`);
       }
       if (player.counterWindow > 0) pills.push(`<span class="pill counter">反打强化激活 (${(player.counterWindow / 60).toFixed(1)}s)</span>`);
@@ -1171,7 +1215,7 @@ export class Hud {
         const onCd = cdFrames > 0;
         const pct = onCd ? Math.min(100, (cdFrames / maxSkillCd(key)) * 100) : 0;
         const cls = locked ? 'locked' : onCd ? 'on-cd' : 'ready';
-        const dispKey = isKb ? (kbMapLive[key] ?? key) : key;
+        const dispKey = kbMapLive[key] ?? key;
         return `
           <div class="skill-slot ${cls}" style="${shakeStyle(key)}">
             ${onCd ? `<div class="slot-cd-fill" style="height:${pct}%"></div>` : ''}
@@ -1208,15 +1252,13 @@ export class Hud {
 
       if (this.guideOpen) {
         const formatRouteHint = (hint: string) =>
-          isKb
-            ? hint
-                .replace(/\bLT\b/g, '空格')
-                .replace(/\bRT\b/g, 'R')
-                .replace(/\bA\b/g, 'J')
-                .replace(/\bX\b/g, 'U')
-                .replace(/\bY\b/g, 'I')
-                .replace(/\bB\b/g, 'O')
-            : hint;
+          hint
+            .replace(/\bLT\b/g, kbMapLive.LT)
+            .replace(/\bRT\b/g, kbMapLive.RT)
+            .replace(/\bA\b/g, kbMapLive.A)
+            .replace(/\bX\b/g, kbMapLive.X)
+            .replace(/\bY\b/g, kbMapLive.Y)
+            .replace(/\bB\b/g, kbMapLive.B);
         const routesHtml = COMBO_ROUTES.filter((r) => !r.tier2Only || player.evoTier >= 2)
           .map(
             (r) =>
@@ -1224,7 +1266,7 @@ export class Hud {
           )
           .join('');
         const counterHighlight = player.counterWindow > 0 ? 'background:rgba(250,204,21,0.22);border:1px solid #fde047;border-radius:4px;padding:2px 4px;margin-bottom:4px' : 'margin-bottom:4px';
-        const counterHint = isKb ? 'J → O → U (1.55×伤·强击飞·零CD)' : 'A → B → X (1.55×伤·强击飞·零CD)';
+        const counterHint = `${kbMapLive.A} → ${kbMapLive.B} → ${kbMapLive.X} (1.55×伤·强击飞·零CD)`;
         this.routeDrawer.innerHTML = `
           <div style="color:#fde047;font-weight:800;margin-bottom:3px">无后摇连招套 (无视CD·结尾击飞)</div>
           <div class="guide-row" style="${counterHighlight}"><span style="color:#fde047">⚡ 完美闪避反击套</span><span>${counterHint}</span></div>

@@ -124,6 +124,9 @@ const hud = new Hud(hudRoot, {
   },
   snapshotGamepadButtons: () => input.snapshotGamepadButtons(),
   pollPressedGamepadButton: () => input.pollNewlyPressedGamepadButton(),
+  getGamepadLayout: () => input.gamepadLayoutPref,
+  getEffectiveGamepadStyle: () => input.getEffectiveGamepadStyle(),
+  onSetGamepadLayout: (pref) => input.setGamepadLayout(pref),
   onOnlineStart: () => {
     online.startMatch();
   },
