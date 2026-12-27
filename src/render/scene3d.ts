@@ -3002,19 +3002,30 @@ export class Scene3D {
         }
       }
 
-      // Fire B: subtle flame embers on trailing dash; Water dragon: swirling aqua spray & blade mist!
+      // Water Dragon Form (S4_POSEIDON): unmistakable blazing cyan-white dragon aura + orbiting water streaks!
       if ((f.dragonFormFrames ?? 0) > 0) {
-        if (Math.random() < 0.85) {
-          const ang = this.clock * 9.5 + Math.random() * Math.PI * 2;
-          const r = 0.72 + Math.random() * 0.35;
-          this.spawnBurst(
-            f.x + Math.cos(ang) * r,
-            f.y + 0.55 + Math.random() * 1.4,
-            f.z + Math.sin(ang) * r,
-            Math.random() > 0.35 ? 0x22d3ee : 0xe0f2fe,
+        for (let k = 0; k < 2; k++) {
+          const ang = this.clock * 7.8 + k * Math.PI;
+          const r = 0.92;
+          const ry = f.y + 0.95 + Math.sin(this.clock * 5.2 + k * Math.PI) * 0.45;
+          const ox = f.x + Math.cos(ang) * r;
+          const oz = f.z + Math.sin(ang) * r;
+          this.spawnBurst(ox, ry, oz, k === 0 ? 0x22d3ee : 0xe0f2fe, 1, 1.25);
+        }
+        if (Math.random() < 0.72) {
+          this.spawnArmorSparks(
+            f.x + (Math.random() - 0.5) * 0.5,
+            f.y + 0.4 + Math.random() * 1.4,
+            f.z + (Math.random() - 0.5) * 0.5,
+            Math.random() > 0.3 ? 0x67e8f9 : 0xffffff,
             2,
-            1.15,
+            0.95,
           );
+        }
+        if (Math.floor(this.clock * 60) % 8 === 0) {
+          this.flashLight.color.setHex(0x06b6d4);
+          this.flashLight.position.set(f.x, f.y + 1.6, f.z);
+          this.flashLightIntensity = Math.max(this.flashLightIntensity, 7.5);
         }
       }
 
@@ -3247,23 +3258,42 @@ export class Scene3D {
         // Lock custom weapon directly onto the LIVE posed right-hand bone socket!
         rig.glbInstance.getRightHandPosIn(rig.body, rig.customWeaponMount.position);
       }
+      const isZeusStatuePose = form.family === 'thunder' && (f.zeusDomainFrames ?? 0) > 0 && !f.zeusDomainFreeMove;
+      const isA3CenterCleave = f.state === 'attack' && f.activeSkill === 'A3';
       if (rig.customWeapon) {
         for (const ap of rig.customWeapon.animatedParts) {
           ap.rotation.z += actorDt * (form.tier === 2 ? 5.2 : 3.6);
         }
-        // Couple weapon orientation directly to live right-arm / forearm / torso motion + natural wrist sway!
-        const armPitchDelta = (pose.bones.rArmX + 0.26) * 0.74 + (pose.bones.rForeX + 0.66) * 0.56;
-        const armSwingZ = (pose.bones.rArmZ - 1.32) * 0.45;
-        const swayAmp = f.state === 'move' ? 0.11 : f.state === 'idle' ? 0.055 : 0.02;
-        const swayFreq = f.state === 'move' ? 9.5 : 2.5;
-        const wristPitch = Math.sin(this.clock * swayFreq) * swayAmp;
-        const wristYaw = Math.cos(this.clock * (swayFreq * 0.85)) * swayAmp * 0.8;
-        rig.customWeaponMount.rotation.set(
-          pose.weaponRotX + armPitchDelta + wristPitch,
-          pose.weaponRotY + pose.bones.spineY * 0.52 + wristYaw,
-          pose.weaponRotZ + armSwingZ,
-        );
-        rig.customWeapon.aura.visible = f.state === 'attack' || form.tier >= 2;
+        if (isZeusStatuePose) {
+          // Plant the Thunder sword vertically straight into the earth right in front of Zeus, hands atop the hilt!
+          rig.customWeaponMount.position.set(0, 1.12, 0.56);
+          rig.customWeaponMount.rotation.set(Math.PI * 0.5, 0, 0);
+          if (Math.random() < 0.55) {
+            const gx = f.x + Math.sin(f.yaw) * 0.56;
+            const gz = f.z + Math.cos(f.yaw) * 0.56;
+            this.spawnArmorSparks(gx, 0.14, gz, Math.random() > 0.35 ? 0x7dd3fc : 0xffffff, 2, 1.0);
+          }
+        } else if (isA3CenterCleave) {
+          // Lock two-handed A3 greatsword slam strictly onto the body CENTERLINE (x = 0) so blade cleaves straight down onto enemy!
+          const armPitchDelta = (pose.bones.rArmX + 0.26) * 0.55 + (pose.bones.rForeX + 0.66) * 0.35;
+          rig.customWeaponMount.position.x = 0;
+          rig.customWeaponMount.position.z = Math.max(0.28, rig.customWeaponMount.position.z);
+          rig.customWeaponMount.rotation.set(pose.weaponRotX + armPitchDelta * 0.5, 0, 0);
+        } else {
+          // Couple weapon orientation directly to live right-arm / forearm / torso motion + natural wrist sway!
+          const armPitchDelta = (pose.bones.rArmX + 0.26) * 0.74 + (pose.bones.rForeX + 0.66) * 0.56;
+          const armSwingZ = (pose.bones.rArmZ - 1.32) * 0.45;
+          const swayAmp = f.state === 'move' ? 0.11 : f.state === 'idle' ? 0.055 : 0.02;
+          const swayFreq = f.state === 'move' ? 9.5 : 2.5;
+          const wristPitch = Math.sin(this.clock * swayFreq) * swayAmp;
+          const wristYaw = Math.cos(this.clock * (swayFreq * 0.85)) * swayAmp * 0.8;
+          rig.customWeaponMount.rotation.set(
+            pose.weaponRotX + armPitchDelta + wristPitch,
+            pose.weaponRotY + pose.bones.spineY * 0.52 + wristYaw,
+            pose.weaponRotZ + armSwingZ,
+          );
+        }
+        rig.customWeapon.aura.visible = f.state === 'attack' || form.tier >= 2 || isZeusStatuePose || (f.dragonFormFrames ?? 0) > 0;
         // Sample exact live 3D weapon grip -> tip segment & slim torso capsule for model-level hit detection!
         rig.root.updateMatrixWorld(true);
         const gripW = new THREE.Vector3(0, 0, 0).applyMatrix4(rig.customWeaponMount.matrixWorld);

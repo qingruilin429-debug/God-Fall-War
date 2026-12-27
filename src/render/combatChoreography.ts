@@ -155,6 +155,33 @@ export function evaluateCombatPose(
     out.bones.rLegZ = -0.125;
     out.bones.lKneeX = 0.24;
     out.bones.rKneeX = 0.2;
+  } else if (family === 'thunder' && (f.zeusDomainFrames ?? 0) > 0 && !f.zeusDomainFreeMove) {
+    // Thunder God Domain STATUE POSE: heroic upright stance, sword plunged into the earth, both hands resting on hilt!
+    out.bodyPosY = -0.02;
+    out.bodyRotX = 0.0;
+    out.bodyRotY = 0.0;
+    out.bodyRotZ = 0.0;
+    out.weaponRotX = Math.PI * 0.5;
+    out.weaponRotY = 0.0;
+    out.weaponRotZ = 0.0;
+    out.bones.spineX = -0.04;
+    out.bones.spineY = 0.0;
+    out.bones.lArmX = -1.06;
+    out.bones.rArmX = -1.06;
+    out.bones.lArmY = -0.46;
+    out.bones.rArmY = 0.46;
+    out.bones.lArmZ = -1.16;
+    out.bones.rArmZ = 1.16;
+    out.bones.lForeX = -0.34;
+    out.bones.rForeX = -0.34;
+    out.bones.lForeY = -0.32;
+    out.bones.rForeY = 0.32;
+    out.bones.lLegX = -0.06;
+    out.bones.rLegX = -0.06;
+    out.bones.lLegZ = 0.14;
+    out.bones.rLegZ = -0.14;
+    out.bones.lKneeX = 0.12;
+    out.bones.rKneeX = 0.12;
   } else if (family === 'thunder') {
     // Regal poised spearman: clean upright heroic stance!
     out.bodyPosY = -0.025 + breathe * 0.012;
@@ -449,24 +476,33 @@ export function evaluateCombatPose(
         break;
       }
       case 'stagger_back': {
-        // Exaggerated stumbling BACKWARD stagger after heavy A3 smash (非常明显的踉踉跄跄后退!)
-        const stepOsc = Math.sin(u * Math.PI * 4.0) * (1 - u * 0.45);
-        out.bodyPosY = -0.1 * k;
-        out.bodyPosZ = -0.46 * frontSign * k;
-        out.bodyRotX = -0.46 * frontSign * k;
-        out.bodyRotY = sideSign * 0.2 * k + stepOsc * 0.22;
+        // Two-phase overhead center-cleave reaction:
+        // Phase A (0..32%): head/chest crushed DOWN by the vertical cleave while BOTH forearms snap up shielding the crown!
+        // Phase B (32..100%): rebounds into exaggerated stumbling backward footsteps!
+        const crush = u < 0.32 ? 1 - u / 0.32 : 0;
+        const rebound = u < 0.32 ? u / 0.32 : 1;
+        const stepOsc = Math.sin(u * Math.PI * 4.0) * (1 - u * 0.45) * rebound;
+        out.bodyPosY = (-0.18 * crush - 0.1 * rebound) * k;
+        out.bodyPosZ = -0.46 * frontSign * rebound * k;
+        out.bodyRotX = (0.28 * crush - 0.46 * rebound) * frontSign * k;
+        out.bodyRotY = sideSign * 0.12 * rebound * k + stepOsc * 0.2;
         out.bodyRotZ = stepOsc * 0.24;
         out.weaponRotX = 0.85 * k;
-        out.bones.spineX = -0.42 * frontSign * k;
-        out.bones.spineY = -stepOsc * 0.34;
-        out.bones.lArmX = -0.88 * k + stepOsc * 0.32;
-        out.bones.lArmZ = -1.2;
-        out.bones.rArmX = -0.68 * k - stepOsc * 0.32;
-        out.bones.rArmZ = 1.2;
-        out.bones.lForeX = -1.2;
-        out.bones.rForeX = -1.08;
-        out.bones.lLegX = -0.35 * k + stepOsc * 0.68;
-        out.bones.rLegX = 0.3 * k - stepOsc * 0.68;
+        out.bones.spineX = (0.44 * crush - 0.42 * rebound) * frontSign * k;
+        out.bones.spineY = -stepOsc * 0.3;
+        // Forearms snap straight UP in front of head/face on impact, then open slightly while stumbling back
+        out.bones.lArmX = lerp(-0.88 * k + stepOsc * 0.28, -1.62, crush);
+        out.bones.rArmX = lerp(-0.68 * k - stepOsc * 0.28, -1.62, crush);
+        out.bones.lArmY = -0.62 * crush;
+        out.bones.rArmY = 0.62 * crush;
+        out.bones.lArmZ = lerp(-1.2, -1.12, crush);
+        out.bones.rArmZ = lerp(1.2, 1.12, crush);
+        out.bones.lForeX = lerp(-1.18, -1.42, crush);
+        out.bones.rForeX = lerp(-1.08, -1.42, crush);
+        out.bones.lForeY = -0.48 * crush;
+        out.bones.rForeY = 0.48 * crush;
+        out.bones.lLegX = -0.35 * rebound * k + stepOsc * 0.68;
+        out.bones.rLegX = 0.3 * rebound * k - stepOsc * 0.68;
         out.bones.lKneeX = 0.42 + Math.max(0, -stepOsc) * 0.46;
         out.bones.rKneeX = 0.38 + Math.max(0, stepOsc) * 0.46;
         break;
@@ -1307,19 +1343,25 @@ export function evaluateCombatPose(
         out.bones.lKneeX = 0.6 * w;
         out.bones.rKneeX = 0.52 * w;
       } else {
-        // A3 Phase 1: GRAND HIGH LEAP overhead coil (both arms swung high behind head!)
+        // A3 Phase 1: GRAND HIGH LEAP overhead coil — BOTH HANDS clasped tightly gripping hilt on CENTERLINE!
         const peakY = family === 'witch' ? (isT2 ? 1.38 : 1.18) : (isT2 ? 1.32 : 1.14);
         out.bodyPosY = peakY * w;
         out.bodyPosZ = -0.14 * w;
         out.bodyRotX = -0.48 * w;
         out.bodyRotY = -0.16 * w;
-        out.weaponRotX = family === 'thunder' ? -1.85 * w : -2.55 * w;
+        out.weaponRotX = -2.35 * w;
         out.weaponRotY = 0;
         out.weaponRotZ = 0;
-        out.bones.rArmX = -3.05 * w;
-        out.bones.lArmX = -2.45 * w;
-        out.bones.lArmZ = -0.82;
-        out.bones.rArmZ = 0.82;
+        out.bones.rArmX = -2.95 * w;
+        out.bones.lArmX = -2.95 * w;
+        out.bones.rArmY = 0.44 * w;
+        out.bones.lArmY = -0.44 * w;
+        out.bones.rForeX = -0.36 * w;
+        out.bones.lForeX = -0.36 * w;
+        out.bones.rForeY = 0.34 * w;
+        out.bones.lForeY = -0.34 * w;
+        out.bones.lArmZ = -1.08;
+        out.bones.rArmZ = 1.08;
         out.bones.spineX = -0.42 * w;
         out.bones.spineY = -0.08 * w;
         out.bones.lLegX = -0.78 * w;
@@ -1399,18 +1441,25 @@ export function evaluateCombatPose(
           const s = easeOutCubic(Math.max(0, Math.min(1, t / 0.58)));
           out.bodyPosZ = lerp(-0.14, 0.52, s);
           out.bodyPosY = lerp(peakY, -0.38, s);
-          out.bodyRotY = lerp(-0.16, 0.12, s);
+          out.bodyRotY = lerp(-0.16, 0.0, s);
           // Pitch chest forward via spineX while keeping root pelvis near upright so legs plant naturally!
           out.bodyRotX = lerp(-0.42, 0.08, s);
-          out.weaponRotX = lerp(family === 'thunder' ? -1.85 : -2.55, 1.32, s);
+          out.weaponRotX = lerp(-2.35, 0.72, s);
           out.weaponRotY = 0;
           out.weaponRotZ = 0;
-          out.bones.rArmX = lerp(-3.05, 0.88, s);
-          out.bones.lArmX = lerp(-2.45, 0.78, s);
-          out.bones.lArmZ = lerp(-0.82, -1.16, s);
-          out.bones.rArmZ = lerp(0.82, 1.16, s);
+          // Two-handed CENTERLINE heavy vertical cleave!
+          out.bones.rArmX = lerp(-2.95, 0.14, s);
+          out.bones.lArmX = lerp(-2.95, 0.14, s);
+          out.bones.rArmY = lerp(0.44, 0.54, s);
+          out.bones.lArmY = lerp(-0.44, -0.54, s);
+          out.bones.rForeX = lerp(-0.36, -0.22, s);
+          out.bones.lForeX = lerp(-0.36, -0.22, s);
+          out.bones.rForeY = lerp(0.34, 0.38, s);
+          out.bones.lForeY = lerp(-0.34, -0.38, s);
+          out.bones.lArmZ = lerp(-1.08, -1.16, s);
+          out.bones.rArmZ = lerp(1.08, 1.16, s);
           out.bones.spineX = lerp(-0.38, 0.68, s);
-          out.bones.spineY = lerp(-0.08, 0.14, s);
+          out.bones.spineY = lerp(-0.08, 0.0, s);
           out.bones.lLegX = lerp(-0.78, -1.48, s);
           out.bones.lKneeX = lerp(1.24, 1.48, s);
           out.bones.rLegX = lerp(0.42, -0.02, s);
@@ -1420,18 +1469,24 @@ export function evaluateCombatPose(
           const k = easeInOutQuad(Math.max(0, Math.min(1, (t - 0.58) / 0.42)));
           out.bodyPosZ = lerp(0.52, 0.44, k);
           out.bodyPosY = -0.44;
-          out.bodyRotY = lerp(0.12, 0.06, k);
+          out.bodyRotY = 0.0;
           out.bodyRotX = lerp(0.08, 0.04, k);
-          out.weaponRotX = lerp(1.32, 1.05, k);
+          out.weaponRotX = lerp(0.72, 0.92, k);
           out.weaponRotY = 0;
           out.weaponRotZ = 0;
-          out.bones.rArmX = lerp(0.88, 0.42, k);
-          out.bones.lArmX = lerp(0.78, -0.35, k);
-          out.bones.lForeX = lerp(-0.72, -1.08, k);
-          out.bones.lArmZ = -1.24;
-          out.bones.rArmZ = 1.24;
+          // Hold two-handed grip squarely centered straight ahead after slam!
+          out.bones.rArmX = lerp(0.14, -0.18, k);
+          out.bones.lArmX = lerp(0.14, -0.18, k);
+          out.bones.rArmY = 0.54;
+          out.bones.lArmY = -0.54;
+          out.bones.rForeX = lerp(-0.22, -0.34, k);
+          out.bones.lForeX = lerp(-0.22, -0.34, k);
+          out.bones.rForeY = 0.38;
+          out.bones.lForeY = -0.38;
+          out.bones.lArmZ = -1.18;
+          out.bones.rArmZ = 1.18;
           out.bones.spineX = lerp(0.68, 0.34, k);
-          out.bones.spineY = lerp(0.14, 0.06, k);
+          out.bones.spineY = 0.0;
           out.bones.lLegX = -1.48;
           out.bones.lKneeX = 1.48;
           out.bones.rLegX = -0.02;
