@@ -623,6 +623,10 @@ export class GameEngine {
     if (f.parryFrames > 0) f.parryFrames--;
     if (f.bondCooldown > 0) f.bondCooldown--;
     if (f.lastActionTimer > 0) f.lastActionTimer--;
+    if ((f.state === 'idle' || f.state === 'move') && f.comboInputQueue && f.comboInputQueue.length > 0 && !this.hasStunnedEnemy(f)) {
+      f.comboInputQueue = [];
+      f.comboInputTimer = 0;
+    }
     if (f.state === 'hitstun' || f.state === 'launch' || f.state === 'knockdown' || f.state === 'transform') {
       f.comboInputQueue = [];
       f.comboInputTimer = 0;
@@ -1264,7 +1268,19 @@ export class GameEngine {
     return matchRouteCandidates([...prevHist, skillId], f.evoTier >= 2) !== null;
   }
 
+  private hasStunnedEnemy(f: FighterState): boolean {
+    if (f.attackHitIds.length > 0) return true;
+    return this.fighters.some(
+      (o) =>
+        o.team !== f.team &&
+        o.state !== 'ko' &&
+        (o.state === 'hitstun' || o.state === 'launch' || o.paralysisStunFrames > 0),
+    );
+  }
+
   private bufferComboInput(f: FighterState, inp: PlayerInput): void {
+    // Only record pre-inputs while an opponent is actually struck / stunned / launched!
+    if (!this.hasStunnedEnemy(f)) return;
     const pushQ = (b: 'A' | 'X' | 'Y' | 'B') => {
       if (!f.comboInputQueue) f.comboInputQueue = [];
       if (f.comboInputQueue.length < 8) {
