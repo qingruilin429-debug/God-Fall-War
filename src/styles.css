@@ -205,6 +205,32 @@ body,
   grid-template-columns: 1fr auto 1fr;
   gap: 12px;
   align-items: start;
+  transition: opacity 0.2s ease;
+}
+.topbar.hud-minimal .center-ctrl {
+  opacity: 0;
+  pointer-events: none;
+}
+.hud-hidden {
+  opacity: 0 !important;
+  pointer-events: none !important;
+}
+
+.top-menu-drawer {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  padding: 8px;
+  border-radius: 8px;
+  background: rgba(8, 12, 24, 0.92);
+  border: 1px solid rgba(148, 163, 184, 0.28);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.6);
+  backdrop-filter: blur(12px);
+}
+.menu-row {
+  display: flex;
+  gap: 4px;
+  justify-content: center;
 }
 
 .team-col {
@@ -788,4 +814,335 @@ body,
   font-size: 11.5px;
   font-weight: 700;
   color: #cbd5e1;
+}
+
+/* === RB Combo Clash Standoff Overlay === */
+.clash-layer {
+  position: fixed;
+  inset: 0;
+  pointer-events: none;
+  z-index: 44;
+  overflow: hidden;
+}
+
+.clash-fpv-frame {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  box-shadow: inset 0 0 110px 28px rgba(0, 0, 0, 0.72), inset 0 0 36px 2px var(--fpv-color, #fde047);
+  border: 2px solid rgba(255, 255, 255, 0.14);
+}
+.clash-fpv-frame::before,
+.clash-fpv-frame::after {
+  content: '';
+  position: absolute;
+  left: 0;
+  right: 0;
+  height: 4.5vh;
+  background: rgba(5, 8, 20, 0.85);
+}
+.clash-fpv-frame::before { top: 0; border-bottom: 1px solid var(--fpv-color, #fde047); }
+.clash-fpv-frame::after { bottom: 0; border-top: 1px solid var(--fpv-color, #fde047); }
+.clash-edge-timer {
+  position: absolute;
+  left: 0;
+  bottom: 0;
+  height: 4px;
+  box-shadow: 0 0 12px currentColor;
+  transition: width 0.04s linear;
+  z-index: 3;
+}
+
+.skill-slot.clash-ready {
+  border-color: #fde047;
+  background: rgba(250, 204, 21, 0.24);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.65);
+  animation: clashReadyPulse 0.75s ease-in-out infinite alternate;
+}
+@keyframes clashReadyPulse {
+  from { transform: scale(1); }
+  to { transform: scale(1.06); }
+}
+
+.clash-intro-banner {
+  position: absolute;
+  left: 50%;
+  top: 44%;
+  transform: translate(-50%, -50%) skewX(-8deg);
+  text-align: center;
+  padding: 12px 44px;
+  background: linear-gradient(90deg, transparent, rgba(15, 23, 42, 0.92), transparent);
+  border-top: 2px solid #fde047;
+  border-bottom: 2px solid #fde047;
+}
+.clash-intro-sub {
+  font-size: 12px;
+  font-weight: 800;
+  letter-spacing: 3px;
+  color: #fde047;
+}
+.clash-intro-title {
+  font-size: 40px;
+  font-weight: 900;
+  letter-spacing: 6px;
+  color: #fff;
+  text-shadow: 0 0 24px rgba(250, 204, 21, 0.9), 0 4px 14px rgba(0, 0, 0, 0.9);
+}
+
+.clash-top-timer {
+  position: absolute;
+  left: 50%;
+  top: 7vh;
+  transform: translateX(-50%);
+  min-width: 280px;
+  padding: 6px 16px 8px;
+  background: rgba(9, 13, 28, 0.72);
+  border: 1.5px solid #fde047;
+  border-radius: 8px;
+  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+}
+.clash-top-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: center;
+  gap: 14px;
+  font-size: 13px;
+  font-weight: 800;
+  margin-bottom: 6px;
+}
+.clash-sec {
+  color: #fff;
+  font-size: 17px;
+  font-weight: 900;
+  font-variant-numeric: tabular-nums;
+}
+.clash-bar {
+  height: 7px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.16);
+  overflow: hidden;
+}
+.clash-bar > div {
+  height: 100%;
+  transition: width 0.04s linear;
+}
+.clash-strip {
+  display: flex;
+  justify-content: center;
+  gap: 8px;
+  margin-top: 8px;
+}
+.clash-pip {
+  width: 24px;
+  height: 8px;
+  border-radius: 999px;
+  background: rgba(255, 255, 255, 0.22);
+}
+.clash-pip.cur {
+  background: #38bdf8;
+  box-shadow: 0 0 10px #38bdf8;
+}
+.clash-pip.done {
+  background: var(--wp-color, #fde047);
+  box-shadow: 0 0 10px var(--wp-color, #fde047);
+}
+.clash-key-chip {
+  min-width: 28px;
+  height: 26px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 13px;
+  font-weight: 900;
+  background: rgba(255, 255, 255, 0.1);
+  border: 1.5px solid rgba(255, 255, 255, 0.35);
+  color: #e2e8f0;
+}
+.clash-key-chip.cur {
+  background: rgba(250, 204, 21, 0.28);
+  border-color: #fde047;
+  color: #fff;
+  transform: scale(1.14);
+  box-shadow: 0 0 14px rgba(250, 204, 21, 0.8);
+}
+.clash-key-chip.done {
+  background: rgba(34, 197, 94, 0.24);
+  border-color: #4ade80;
+  color: #86efac;
+  opacity: 0.72;
+}
+
+.clash-weakpoint {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  width: 58px;
+  height: 58px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  --wp-color: #fde047;
+}
+.wp-diamond {
+  position: absolute;
+  width: 44px;
+  height: 44px;
+  transform: rotate(45deg);
+  border: 2.5px solid var(--wp-color);
+  background: rgba(15, 23, 42, 0.45);
+  box-shadow: 0 0 14px var(--wp-color);
+}
+.clash-weakpoint.current .wp-diamond {
+  width: 54px;
+  height: 54px;
+  border-width: 3.5px;
+  background: rgba(15, 23, 42, 0.75);
+  box-shadow: 0 0 22px var(--wp-color), inset 0 0 12px var(--wp-color);
+  animation: wpPulse 0.45s ease-in-out infinite alternate;
+}
+@keyframes wpPulse {
+  from { transform: rotate(45deg) scale(0.95); }
+  to { transform: rotate(45deg) scale(1.12); }
+}
+.clash-weakpoint.shattered {
+  opacity: 0.35;
+}
+.clash-weakpoint.shattered .wp-diamond {
+  border-style: dashed;
+  box-shadow: none;
+  transform: rotate(45deg) scale(0.76);
+}
+.wp-key, .wp-num, .wp-done {
+  position: relative;
+  z-index: 2;
+  font-weight: 900;
+  color: #fff;
+  text-shadow: 0 2px 6px #000;
+}
+.wp-key {
+  font-size: 20px;
+}
+.wp-num {
+  font-size: 14px;
+  color: var(--wp-color);
+}
+.wp-done {
+  font-size: 14px;
+  color: #cbd5e1;
+}
+.clash-weakpoint.miss, .clash-anchor-qte.miss {
+  animation: clashMissShake 0.22s linear;
+}
+@keyframes clashMissShake {
+  0%, 100% { margin-left: 0; }
+  25% { margin-left: -8px; }
+  75% { margin-left: 8px; }
+}
+
+.clash-anchor-qte {
+  position: absolute;
+  transform: translate(-50%, -50%);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 5px;
+}
+.clash-ring {
+  position: absolute;
+  top: 50%;
+  left: 50%;
+  width: 78px;
+  height: 78px;
+  transform: translate(-50%, -62%);
+  border-radius: 50%;
+  border: 3px solid #38bdf8;
+  box-shadow: 0 0 20px rgba(56, 189, 248, 0.85);
+  animation: clashRingPulse 0.55s ease-out infinite;
+}
+@keyframes clashRingPulse {
+  from { transform: translate(-50%, -62%) scale(0.82); opacity: 1; }
+  to { transform: translate(-50%, -62%) scale(1.22); opacity: 0.25; }
+}
+.clash-btn-big {
+  position: relative;
+  z-index: 2;
+  min-width: 56px;
+  height: 56px;
+  padding: 0 12px;
+  border-radius: 14px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: rgba(14, 165, 233, 0.92);
+  border: 3px solid #fff;
+  color: #fff;
+  font-size: 24px;
+  font-weight: 900;
+  box-shadow: 0 0 26px rgba(56, 189, 248, 0.95);
+}
+.clash-part-tag {
+  position: relative;
+  z-index: 2;
+  font-size: 11px;
+  font-weight: 800;
+  color: #e0f2fe;
+  background: rgba(9, 13, 28, 0.86);
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid #38bdf8;
+}
+
+.clash-pick-row {
+  position: absolute;
+  left: 50%;
+  bottom: 13vh;
+  transform: translateX(-50%);
+  display: flex;
+  gap: 12px;
+}
+.clash-pick-card {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 16px;
+  border-radius: 10px;
+  background: rgba(9, 13, 28, 0.9);
+  border: 2px solid #fde047;
+  box-shadow: 0 6px 18px rgba(0, 0, 0, 0.55);
+}
+.clash-pick-key {
+  min-width: 28px;
+  height: 28px;
+  padding: 0 8px;
+  border-radius: 6px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 14px;
+  font-weight: 900;
+  color: #0f172a;
+}
+.clash-pick-name {
+  font-size: 14px;
+  font-weight: 900;
+}
+
+.clash-exec-banner {
+  position: absolute;
+  left: 50%;
+  top: 13vh;
+  transform: translateX(-50%);
+  padding: 10px 30px;
+  border-radius: 10px;
+  background: rgba(9, 13, 28, 0.88);
+  border: 2px solid #fde047;
+  text-align: center;
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.65);
+}
+.clash-exec-title {
+  font-size: 26px;
+  font-weight: 900;
+  letter-spacing: 3px;
+  text-shadow: 0 0 18px currentColor;
 }

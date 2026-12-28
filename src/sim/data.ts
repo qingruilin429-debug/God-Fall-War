@@ -1,4 +1,4 @@
-import type { ClassSkillOverride, ComboRouteDef, DeityFamily, FormDef, FormId, SkillDef, SkillId } from './types';
+import type { ClashRouteId, ClassSkillOverride, ComboRouteDef, DeityFamily, FaceButton, FormDef, FormId, SkillDef, SkillId } from './types';
 
 export const ARENA_RADIUS = 13.5;
 export const BASE_MAX_HP = 2000;
@@ -785,48 +785,117 @@ export function resolveSkillDef(skillId: SkillId, formId: FormId): SkillDef & Cl
 export const NORMAL_SKILL_LIST: SkillId[] = ['S1_RANGED', 'S2_PARRY', 'S3_DASH'];
 export const COUNTER_SKILL_LIST: SkillId[] = ['C1_RANGED', 'C2_PARRY', 'C3_DASH'];
 
-/** Balanced 6-key combo routes (ALL 6 buttons, normals A <= 3 each!). */
+/** 4-Class RB Clash Standoff Combo Definitions (A=Fire, B=Thunder, X=Water, Y=Witch). */
+export const CLASH_INTRO_FRAMES = 48;    // 0.8s slow-mo close-up
+export const CLASH_DUEL_FRAMES = 180;    // 3.0s mutual-freeze QTE standoff
+export const CLASH_EXEC_FRAMES = 138;    // 2.3s independent class combo animation
+export const CLASH_RANGE = 7.8;          // max distance to initiate RB standoff after hitting enemy
+export const CLASH_COOLDOWN_FRAMES = 45; // brief lockout after clash ends
+
+export const CLASH_ROUTE_BY_BUTTON: Record<FaceButton, ClashRouteId> = {
+  A: 'alpha',
+  B: 'beta',
+  X: 'gamma',
+  Y: 'delta',
+};
+
+export interface ClashRouteMeta {
+  id: ClashRouteId;
+  button: FaceButton;
+  family: Exclude<DeityFamily, 'mortal'>;
+  name: string;
+  shortName: string;
+  desc: string;
+  accentHex: number;
+  cssColor: string;
+  hitDamages: [number, number, number, number];
+  hitLabels: [string, string, string, string];
+}
+
+export const CLASH_ROUTES: Record<ClashRouteId, ClashRouteMeta> = {
+  alpha: {
+    id: 'alpha',
+    button: 'A',
+    family: 'fire',
+    name: '火 · 焚天断狱斩',
+    shortName: '焚天斩',
+    desc: '炽焰升空重劈 → 熔岩地裂连斩 → 炎爆击飞 (附加灼烧)',
+    accentHex: 0xf97316,
+    cssColor: '#fb923c',
+    hitDamages: [30, 36, 40, 54],
+    hitLabels: ['炽焰挑斩', '炎刃十字', '熔火压劈', '焚天爆裂!'],
+  },
+  beta: {
+    id: 'beta',
+    button: 'B',
+    family: 'thunder',
+    name: '雷 · 苍穹裂空闪',
+    shortName: '裂空闪',
+    desc: '雷影瞬穿突刺 → 落雷连斩 → 天罚轰顶击飞 (附加麻痹)',
+    accentHex: 0x38bdf8,
+    cssColor: '#7dd3fc',
+    hitDamages: [28, 34, 42, 58],
+    hitLabels: ['雷影穿刺', '电光二连', '苍穹坠雷', '裂空天罚!'],
+  },
+  gamma: {
+    id: 'gamma',
+    button: 'X',
+    family: 'water',
+    name: '水 · 怒涛回澜旋',
+    shortName: '回澜旋',
+    desc: '旋澜横扫 → 背身疾流穿刺 → 潮汐反踢击飞 (背向踉跄)',
+    accentHex: 0x06b6d4,
+    cssColor: '#22d3ee',
+    hitDamages: [26, 32, 38, 52],
+    hitLabels: ['旋澜切水', '疾流穿心', '回澜背踹', '怒涛奔涌!'],
+  },
+  delta: {
+    id: 'delta',
+    button: 'Y',
+    family: 'witch',
+    name: '巫 · 冥月噬魂阵',
+    shortName: '噬魂阵',
+    desc: '冥月浮空束缚 → 紫魂光球齐射 → 镰影收割击飞 (冥火减速)',
+    accentHex: 0xa855f7,
+    cssColor: '#c084fc',
+    hitDamages: [28, 34, 38, 56],
+    hitLabels: ['冥月束缚', '紫魂贯体', '幽影双斩', '噬魂终结!'],
+  },
+};
+
+/** 4 Class-linked combo routes shown in the combo table (initiated by RB after hitting an enemy!). */
 export const COMBO_ROUTES: ComboRouteDef[] = [
   {
     id: 'alpha',
-    name: 'α · 火神连 (→普罗米修斯)',
-    steps: ['A1', 'A2', 'S1_RANGED', 'S3_DASH', 'S2_PARRY', 'A1'],
+    name: '火 · 焚天断狱斩 (→普罗米修斯)',
+    steps: ['A1', 'A2', 'S1_RANGED', 'S3_DASH'],
     finisher: 'FIN_ALPHA',
-    hint: 'A → A → X → B → Y → A → 击飞',
+    hint: 'RB → A → 随机3键(ABXY) · 炎爆灼烧',
     accentHex: 0xf97316,
   },
   {
     id: 'beta',
-    name: 'β · 雷神连 (→宙斯)',
-    steps: ['A1', 'S3_DASH', 'S1_RANGED', 'A1', 'S2_PARRY', 'S3_DASH'],
+    name: '雷 · 苍穹裂空闪 (→宙斯)',
+    steps: ['S3_DASH', 'S1_RANGED', 'S2_PARRY', 'S3_DASH'],
     finisher: 'FIN_BETA',
-    hint: 'A → B → X → A → Y → B → 击飞',
+    hint: 'RB → B → 随机3键(ABXY) · 天罚麻痹',
     accentHex: 0x38bdf8,
   },
   {
     id: 'gamma',
-    name: 'γ · 水神连 (→波塞冬)',
-    steps: ['A1', 'A2', 'S2_PARRY', 'S3_DASH', 'A1', 'S1_RANGED'],
+    name: '水 · 怒涛回澜旋 (→波塞冬)',
+    steps: ['S1_RANGED', 'S2_PARRY', 'S3_DASH', 'A1'],
     finisher: 'FIN_GAMMA',
-    hint: 'A → A → Y → B → A → X → 击飞',
+    hint: 'RB → X → 随机3键(ABXY) · 背向反击',
     accentHex: 0x06b6d4,
   },
   {
     id: 'delta',
-    name: 'δ · 巫神连 (→赫卡忒)',
-    steps: ['S1_RANGED', 'S2_PARRY', 'A1', 'S3_DASH', 'A1', 'S1_RANGED'],
+    name: '巫 · 冥月噬魂阵 (→赫卡忒)',
+    steps: ['S2_PARRY', 'S1_RANGED', 'A1', 'S3_DASH'],
     finisher: 'FIN_DELTA',
-    hint: 'X → Y → A → B → A → X → 击飞',
+    hint: 'RB → Y → 随机3键(ABXY) · 冥火减速',
     accentHex: 0xa855f7,
-  },
-  {
-    id: 'omega',
-    name: 'ω · 神王连 (二阶专属)',
-    steps: ['S3_DASH', 'S1_RANGED', 'S2_PARRY', 'A1', 'S3_DASH', 'S1_RANGED'],
-    finisher: 'FIN_OMEGA',
-    tier2Only: true,
-    hint: 'B → X → Y → A → B → X → 神王击飞',
-    accentHex: 0xfde047,
   },
 ];
 
@@ -848,6 +917,7 @@ export function emptyInput() {
     pressB: false,
     pressLT: false,
     pressLB: false,
+    pressRB: false,
     pressRT: false,
     pressL3: false,
     pressR3: false,

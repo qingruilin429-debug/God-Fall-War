@@ -76,7 +76,21 @@ export class SfxEngine {
         this.synthQteStep(ctx, now, s);
         break;
       case 'qte_fail':
+      case 'clash_miss':
         this.synthQteFail(ctx, now, s);
+        break;
+      case 'clash_start':
+        this.synthParrySuccess(ctx, now, 1.35);
+        break;
+      case 'clash_shatter':
+        this.synthHit(ctx, now, 1.25);
+        this.synthQteStep(ctx, now, 1.2);
+        break;
+      case 'clash_win':
+        this.synthEvoComplete(ctx, now, 1.0);
+        break;
+      case 'clash_escape':
+        this.synthPerfectDodge(ctx, now, 1.2);
         break;
       case 'cd_blocked':
         this.synthCdBlocked(ctx, now);

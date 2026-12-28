@@ -85,6 +85,32 @@ export type SkillId =
 
 export type ComboRouteId = 'alpha' | 'beta' | 'gamma' | 'delta' | 'omega';
 
+export type ClashRouteId = 'alpha' | 'beta' | 'gamma' | 'delta';
+export type ClashAnchorSlot = 'hilt' | 'blade_tip' | 'hand_l' | 'hand_r' | 'eye' | 'chest';
+
+export interface ClashState {
+  phase: 'intro' | 'duel' | 'combo_exec';
+  attackerId: string;
+  defenderId: string;
+  timer: number;
+  maxTimer: number;
+  selectedRoute: ClashRouteId | null;
+  atkButtons: FaceButton[];
+  atkIndex: number;
+  atkAnchors: ClashAnchorSlot[];
+  defButtons: FaceButton[];
+  defIndex: number;
+  defAnchors: ClashAnchorSlot[];
+  execHitsDone: number;
+  atkMissFlash: number;
+  defMissFlash: number;
+  lastShatterSlot?: ClashAnchorSlot | null;
+  baseMidX?: number;
+  baseMidZ?: number;
+  baseDirX?: number;
+  baseDirZ?: number;
+}
+
 export type HitReactKind =
   | 'light_l'
   | 'light_r'
@@ -131,6 +157,8 @@ export interface PlayerInput {
   pressB: boolean;
   pressLT: boolean;
   pressLB: boolean;
+  /** RB / R1: Enter 3s mutual-freeze combo standoff (连招待读区间) when enemy is struck! */
+  pressRB?: boolean;
   /** RT: Enter Skill 4 (evolution-unlocked specialty move) QTE dial */
   pressRT: boolean;
   /** L3 (press left stick): Trigger segmented evolution transformation QTE */
@@ -414,6 +442,11 @@ export interface FighterState {
   pendingWaterFollowup?: { timer: number; targetId: string; step: number } | null;
   thunderCharge?: { skill: 'X' | 'B'; frame: number; maxFrames: number } | null;
   inZeusDomain?: boolean;
+  /** RB Clash standoff role & animation flags */
+  clashRole?: 'attacker' | 'defender' | null;
+  clashLocked?: boolean;
+  clashExecRoute?: ClashRouteId | null;
+  clashExecProgress?: number;
 }
 
 export type SimEventKind =
@@ -443,7 +476,13 @@ export type SimEventKind =
   | 'wakeup'
   | 'burn_tick'
   | 'element_reaction'
-  | 'red_flash';
+  | 'red_flash'
+  | 'clash_start'
+  | 'clash_shatter'
+  | 'clash_win'
+  | 'clash_escape'
+  | 'clash_timeout'
+  | 'clash_miss';
 
 export interface SimEvent {
   kind: SimEventKind;
@@ -456,6 +495,7 @@ export interface SimEvent {
   text?: string;
   scale?: number;
   routeId?: ComboRouteId;
+  hitStep?: number;
 }
 
 export interface HudSnapshot {

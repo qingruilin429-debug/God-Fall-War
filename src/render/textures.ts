@@ -16,6 +16,11 @@ export interface ProceduralTextures {
   slashWitchTex: THREE.CanvasTexture;
   shockwaveRingTex: THREE.CanvasTexture;
   pillarTex: THREE.CanvasTexture;
+  flamePlumeTex: THREE.CanvasTexture;
+  magmaCrackTex: THREE.CanvasTexture;
+  waterSplashTex: THREE.CanvasTexture;
+  waterRippleTex: THREE.CanvasTexture;
+  soulWispTex: THREE.CanvasTexture;
   dispose: () => void;
 }
 
@@ -1696,6 +1701,251 @@ function generateElementalSlashTexture(variant: 'fire' | 'thunder' | 'water' | '
   return finalizeTexture(canvas, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, 8);
 }
 
+function generateFlamePlumeTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(256, 256);
+  const rand = mulberry32(4109);
+  ctx.clearRect(0, 0, 256, 256);
+  // Outer smoky ember haze
+  const haze = ctx.createRadialGradient(128, 178, 12, 128, 140, 118);
+  haze.addColorStop(0, 'rgba(255, 110, 20, 0.72)');
+  haze.addColorStop(0.45, 'rgba(220, 48, 12, 0.48)');
+  haze.addColorStop(0.8, 'rgba(90, 18, 6, 0.14)');
+  haze.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = haze;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Layered curling flame tongues
+  const drawTongue = (cx: number, baseW: number, tipX: number, tipY: number, col0: string, col1: string) => {
+    const g = ctx.createLinearGradient(cx, 232, tipX, tipY);
+    g.addColorStop(0, col0);
+    g.addColorStop(0.65, col1);
+    g.addColorStop(1, 'rgba(255, 220, 100, 0)');
+    ctx.fillStyle = g;
+    ctx.beginPath();
+    ctx.moveTo(cx - baseW, 232);
+    ctx.bezierCurveTo(cx - baseW * 1.1, 155, tipX - baseW * 0.45, tipY + 60, tipX, tipY);
+    ctx.bezierCurveTo(tipX + baseW * 0.48, tipY + 55, cx + baseW * 1.05, 155, cx + baseW, 232);
+    ctx.closePath();
+    ctx.fill();
+  };
+  drawTongue(128, 68, 112, 20, 'rgba(255, 90, 10, 0.92)', 'rgba(220, 38, 12, 0.65)');
+  drawTongue(102, 42, 74, 52, 'rgba(255, 130, 20, 0.86)', 'rgba(240, 52, 10, 0.5)');
+  drawTongue(158, 44, 186, 48, 'rgba(255, 125, 20, 0.85)', 'rgba(235, 45, 10, 0.48)');
+  drawTongue(128, 46, 136, 44, 'rgba(255, 225, 105, 0.96)', 'rgba(255, 150, 35, 0.72)');
+  drawTongue(128, 24, 124, 96, 'rgba(255, 255, 235, 0.98)', 'rgba(255, 228, 135, 0.65)');
+  // Glowing ember flecks swirling upward
+  for (let i = 0; i < 22; i++) {
+    const ex = 62 + rand() * 132;
+    const ey = 18 + rand() * 185;
+    const er = 1.5 + rand() * 3.8;
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(255, 230, 130, 0.95)' : 'rgba(255, 120, 30, 0.85)';
+    ctx.beginPath();
+    ctx.arc(ex, ey, er, 0, TAU);
+    ctx.fill();
+  }
+  return finalizeTexture(canvas, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, 4);
+}
+
+function generateMagmaCrackTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(512, 512);
+  const rand = mulberry32(9917);
+  ctx.clearRect(0, 0, 512, 512);
+  // Central molten glow pool
+  const core = ctx.createRadialGradient(256, 256, 10, 256, 256, 210);
+  core.addColorStop(0, 'rgba(255, 235, 120, 0.95)');
+  core.addColorStop(0.22, 'rgba(255, 110, 15, 0.78)');
+  core.addColorStop(0.55, 'rgba(130, 28, 6, 0.36)');
+  core.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = core;
+  ctx.fillRect(0, 0, 512, 512);
+
+  // Branching jagged magma rivers radiating outward
+  const drawCrack = (x0: number, y0: number, ang: number, len: number, width: number, depth: number) => {
+    let x = x0;
+    let y = y0;
+    const segs = 6 + depth * 2;
+    const pts: [number, number][] = [[x, y]];
+    let a = ang;
+    for (let i = 0; i < segs; i++) {
+      a += (rand() - 0.5) * 0.75;
+      x += Math.cos(a) * (len / segs);
+      y += Math.sin(a) * (len / segs);
+      pts.push([x, y]);
+    }
+    const strokePts = (col: string, lw: number) => {
+      ctx.strokeStyle = col;
+      ctx.lineWidth = lw;
+      ctx.lineCap = 'round';
+      ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(pts[0][0], pts[0][1]);
+      for (let i = 1; i < pts.length; i++) ctx.lineTo(pts[i][0], pts[i][1]);
+      ctx.stroke();
+    };
+    strokePts('rgba(55, 10, 4, 0.9)', width * 2.1);
+    strokePts('rgba(255, 85, 8, 0.95)', width * 1.15);
+    strokePts('rgba(255, 240, 145, 0.98)', width * 0.45);
+    if (depth > 0) {
+      const mid = pts[Math.floor(pts.length * 0.55)];
+      drawCrack(mid[0], mid[1], a + (rand() > 0.5 ? 0.8 : -0.8), len * 0.56, width * 0.62, depth - 1);
+    }
+  };
+  for (let i = 0; i < 9; i++) {
+    const a = (i / 9) * TAU + (rand() - 0.5) * 0.35;
+    drawCrack(256, 256, a, 165 + rand() * 75, 10 + rand() * 6, 1);
+  }
+  // Soft radial alpha fade near canvas edges
+  ctx.globalCompositeOperation = 'destination-in';
+  const mask = ctx.createRadialGradient(256, 256, 140, 256, 256, 252);
+  mask.addColorStop(0, 'rgba(255,255,255,1)');
+  mask.addColorStop(1, 'rgba(255,255,255,0)');
+  ctx.fillStyle = mask;
+  ctx.fillRect(0, 0, 512, 512);
+  ctx.globalCompositeOperation = 'source-over';
+  return finalizeTexture(canvas, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, 4);
+}
+
+function generateWaterSplashTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(256, 256);
+  const rand = mulberry32(2041);
+  ctx.clearRect(0, 0, 256, 256);
+  // Translucent surging aqua spray body
+  const body = ctx.createRadialGradient(128, 175, 14, 128, 140, 118);
+  body.addColorStop(0, 'rgba(210, 252, 255, 0.9)');
+  body.addColorStop(0.45, 'rgba(20, 185, 225, 0.62)');
+  body.addColorStop(0.82, 'rgba(6, 108, 165, 0.22)');
+  body.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = body;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Curved cresting water tendrils
+  for (let i = 0; i < 8; i++) {
+    const startX = 68 + i * 18;
+    const ctrlX = startX + (i - 3.5) * 16;
+    const tipX = startX + (i - 3.5) * 26 + (rand() - 0.5) * 18;
+    const tipY = 26 + Math.abs(i - 3.5) * 18 + rand() * 24;
+    const g = ctx.createLinearGradient(startX, 215, tipX, tipY);
+    g.addColorStop(0, 'rgba(8, 165, 215, 0.85)');
+    g.addColorStop(0.65, 'rgba(135, 238, 255, 0.92)');
+    g.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.strokeStyle = g;
+    ctx.lineWidth = 10 + rand() * 8;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.moveTo(startX, 220);
+    ctx.quadraticCurveTo(ctrlX, 115, tipX, tipY);
+    ctx.stroke();
+  }
+  // White frothy seafoam crest droplets flying outward
+  for (let i = 0; i < 36; i++) {
+    const r = 24 + rand() * 98;
+    const a = Math.PI + (rand() - 0.5) * Math.PI * 1.15;
+    const x = 128 + Math.cos(a) * r;
+    const y = 172 + Math.sin(a) * r;
+    ctx.fillStyle = rand() > 0.35 ? 'rgba(240, 254, 255, 0.92)' : 'rgba(120, 232, 255, 0.72)';
+    ctx.beginPath();
+    ctx.arc(x, y, 2.2 + rand() * 5.8, 0, TAU);
+    ctx.fill();
+  }
+  return finalizeTexture(canvas, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, 4);
+}
+
+function generateWaterRippleTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(512, 512);
+  ctx.clearRect(0, 0, 512, 512);
+  const drawRing = (r: number, lw: number, col: string) => {
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.beginPath();
+    ctx.arc(256, 256, r, 0, TAU);
+    ctx.stroke();
+  };
+  const swirl = ctx.createRadialGradient(256, 256, 25, 256, 256, 240);
+  swirl.addColorStop(0, 'rgba(180, 248, 255, 0.38)');
+  swirl.addColorStop(0.5, 'rgba(14, 175, 220, 0.22)');
+  swirl.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = swirl;
+  ctx.fillRect(0, 0, 512, 512);
+
+  drawRing(90, 12, 'rgba(220, 252, 255, 0.72)');
+  drawRing(142, 16, 'rgba(56, 224, 248, 0.76)');
+  drawRing(196, 12, 'rgba(235, 255, 255, 0.62)');
+  drawRing(232, 6, 'rgba(125, 235, 255, 0.42)');
+  // Delicate spiraling foam arcs
+  for (let i = 0; i < 6; i++) {
+    const a0 = (i / 6) * TAU;
+    ctx.strokeStyle = 'rgba(245, 255, 255, 0.72)';
+    ctx.lineWidth = 7;
+    ctx.lineCap = 'round';
+    ctx.beginPath();
+    ctx.arc(256, 256, 118 + (i % 2) * 48, a0, a0 + 0.85);
+    ctx.stroke();
+  }
+  return finalizeTexture(canvas, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, 4);
+}
+
+function generateSoulWispTexture(): THREE.CanvasTexture {
+  const { canvas, ctx } = createCanvas(256, 256);
+  const rand = mulberry32(7753);
+  ctx.clearRect(0, 0, 256, 256);
+  // Outer spectral aura
+  const aura = ctx.createRadialGradient(128, 108, 12, 128, 128, 118);
+  aura.addColorStop(0, 'rgba(245, 210, 255, 0.92)');
+  aura.addColorStop(0.35, 'rgba(168, 85, 247, 0.68)');
+  aura.addColorStop(0.7, 'rgba(88, 28, 135, 0.25)');
+  aura.addColorStop(1, 'rgba(0, 0, 0, 0)');
+  ctx.fillStyle = aura;
+  ctx.fillRect(0, 0, 256, 256);
+
+  // Ghostly curling trailing tail (ectoplasm!)
+  const tailGrad = ctx.createLinearGradient(128, 92, 145, 242);
+  tailGrad.addColorStop(0, 'rgba(250, 232, 255, 0.96)');
+  tailGrad.addColorStop(0.45, 'rgba(192, 132, 252, 0.78)');
+  tailGrad.addColorStop(1, 'rgba(126, 34, 206, 0)');
+  ctx.fillStyle = tailGrad;
+  ctx.beginPath();
+  ctx.moveTo(86, 104);
+  ctx.bezierCurveTo(72, 152, 106, 194, 96, 238);
+  ctx.quadraticCurveTo(128, 202, 150, 244);
+  ctx.bezierCurveTo(164, 194, 186, 152, 170, 104);
+  ctx.closePath();
+  ctx.fill();
+
+  // Hooded / horned spirit head silhouette
+  const headGrad = ctx.createRadialGradient(128, 94, 8, 128, 98, 52);
+  headGrad.addColorStop(0, 'rgba(255, 250, 255, 1)');
+  headGrad.addColorStop(0.55, 'rgba(216, 180, 254, 0.9)');
+  headGrad.addColorStop(1, 'rgba(147, 51, 234, 0.35)');
+  ctx.fillStyle = headGrad;
+  ctx.beginPath();
+  ctx.moveTo(88, 106);
+  ctx.bezierCurveTo(78, 54, 104, 34, 128, 30);
+  ctx.bezierCurveTo(152, 34, 178, 54, 168, 106);
+  ctx.closePath();
+  ctx.fill();
+
+  // Twin haunting dark hollow eyes with glowing white pupils
+  ctx.fillStyle = 'rgba(30, 10, 56, 0.92)';
+  ctx.beginPath();
+  ctx.ellipse(112, 96, 8, 11, -0.22, 0, TAU);
+  ctx.ellipse(144, 96, 8, 11, 0.22, 0, TAU);
+  ctx.fill();
+  ctx.fillStyle = 'rgba(255, 255, 255, 0.98)';
+  ctx.beginPath();
+  ctx.arc(112, 97, 3.2, 0, TAU);
+  ctx.arc(144, 97, 3.2, 0, TAU);
+  ctx.fill();
+
+  // Tiny drifting spirit dust specks
+  for (let i = 0; i < 16; i++) {
+    ctx.fillStyle = 'rgba(245, 208, 254, 0.85)';
+    ctx.beginPath();
+    ctx.arc(64 + rand() * 128, 52 + rand() * 165, 1.5 + rand() * 3.2, 0, TAU);
+    ctx.fill();
+  }
+  return finalizeTexture(canvas, THREE.SRGBColorSpace, THREE.ClampToEdgeWrapping, 4);
+}
+
 export function createProceduralTextures(): ProceduralTextures {
   const { arenaDeckMap, arenaDeckRoughness, arenaDeckBump } = generateArenaDeckTextures();
   const { mechaArmorMap, mechaArmorBump } = generateMechaArmorTextures();
@@ -1709,6 +1959,11 @@ export function createProceduralTextures(): ProceduralTextures {
   const slashWitchTex = generateElementalSlashTexture('witch');
   const shockwaveRingTex = generateShockwaveRingTexture();
   const pillarTex = generatePillarTexture();
+  const flamePlumeTex = generateFlamePlumeTexture();
+  const magmaCrackTex = generateMagmaCrackTexture();
+  const waterSplashTex = generateWaterSplashTexture();
+  const waterRippleTex = generateWaterRippleTexture();
+  const soulWispTex = generateSoulWispTexture();
 
   const all: THREE.Texture[] = [
     arenaDeckMap,
@@ -1726,6 +1981,11 @@ export function createProceduralTextures(): ProceduralTextures {
     slashWitchTex,
     shockwaveRingTex,
     pillarTex,
+    flamePlumeTex,
+    magmaCrackTex,
+    waterSplashTex,
+    waterRippleTex,
+    soulWispTex,
   ];
 
   return {
@@ -1744,6 +2004,11 @@ export function createProceduralTextures(): ProceduralTextures {
     slashWitchTex,
     shockwaveRingTex,
     pillarTex,
+    flamePlumeTex,
+    magmaCrackTex,
+    waterSplashTex,
+    waterRippleTex,
+    soulWispTex,
     dispose: () => {
       for (const tex of all) {
         tex.dispose();

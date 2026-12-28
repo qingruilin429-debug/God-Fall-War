@@ -1,4 +1,4 @@
-import type { DeityFamily, FighterState } from '../sim/types';
+import type { ClashRouteId, ClashState, DeityFamily, FighterState } from '../sim/types';
 
 export interface BonePose {
   lArmX: number;
@@ -1507,5 +1507,392 @@ export function evaluateCombatPose(
     return applyRouteFlavor(out);
   }
 
+  return out;
+}
+
+/**
+ * Dedicated RB Clash Standoff choreography:
+ * - 'intro': slow-mo diagonal slash windup vs recoiled brace
+ * - 'duel': mutually frozen poised slash vs crossed-arm guard
+ * - 'combo_exec': 4 completely distinct class-themed multi-hit animations!
+ */
+export function evaluateClashPose(
+  role: 'attacker' | 'defender',
+  phase: ClashState['phase'],
+  routeId: ClashRouteId | null,
+  p: number, // 0..1 progress inside current phase
+  clock: number,
+  family: DeityFamily,
+): CombatPoseOutput {
+  const out: CombatPoseOutput = {
+    bodyPosY: family === 'witch' ? 0.22 : -0.02,
+    bodyPosZ: 0,
+    bodyRotX: 0,
+    bodyRotY: 0,
+    bodyRotZ: 0,
+    weaponRotX: -0.22,
+    weaponRotY: 0,
+    weaponRotZ: 0,
+    bones: {
+      lArmX: -0.2,
+      lArmZ: -1.3,
+      rArmX: -0.3,
+      rArmZ: 1.3,
+      lForeX: -0.7,
+      rForeX: -0.6,
+      lLegX: -0.1,
+      rLegX: 0.08,
+      lLegZ: 0.12,
+      rLegZ: -0.12,
+      lKneeX: 0.2,
+      rKneeX: 0.18,
+      spineX: 0,
+      spineY: 0,
+    },
+  };
+
+  if (phase === 'intro' || phase === 'duel') {
+    const tremor = phase === 'duel' ? Math.sin(clock * 28) * 0.025 : Math.sin(clock * 12) * 0.015;
+    if (role === 'attacker') {
+      // Menacing diagonal overhead slash poised to cleave defender!
+      const coil = phase === 'intro' ? easeOutCubic(Math.min(1, p * 1.4)) : 1;
+      out.bodyPosY = -0.06;
+      out.bodyPosZ = lerp(0, 0.22, coil);
+      out.bodyRotY = lerp(0, -0.58, coil) + tremor;
+      out.bodyRotX = lerp(0, 0.16, coil);
+      out.bodyRotZ = lerp(0, -0.08, coil);
+      out.weaponRotX = lerp(-0.3, -1.62, coil);
+      out.weaponRotY = lerp(0, -0.45, coil);
+      out.weaponRotZ = lerp(0, -0.62, coil);
+      out.bones.spineX = lerp(0, 0.18, coil);
+      out.bones.spineY = lerp(0, -0.55, coil);
+      out.bones.rArmX = lerp(-0.3, -2.18, coil) + tremor;
+      out.bones.rArmZ = lerp(1.3, 0.85, coil);
+      out.bones.rForeX = -0.48;
+      out.bones.lArmX = lerp(-0.2, -1.35, coil);
+      out.bones.lArmZ = lerp(-1.3, -0.78, coil);
+      out.bones.lForeX = -0.82;
+      out.bones.lLegX = -0.42;
+      out.bones.lKneeX = 0.56;
+      out.bones.rLegX = 0.34;
+      out.bones.rKneeX = 0.28;
+      return out;
+    }
+    // Defender: dramatic CLASSIC OVERHEAD DESPERATE BLOCK while kneeling on one knee!
+    // Chest & head tilted UP glaring at the descending strike; sword raised high overhead in right hand,
+    // left hand pressed underneath/against the blade tail bracing desperately!
+    const strain = Math.sin(clock * 34) * 0.028;
+    out.bodyPosY = -0.44 + strain * 0.12;
+    out.bodyPosZ = -0.06;
+    out.bodyRotX = -0.14 + strain * 0.22;
+    out.bodyRotY = 0.18 + strain * 0.25;
+    out.bodyRotZ = -0.04;
+    out.weaponRotX = -0.24 + strain;
+    out.weaponRotY = 1.42;
+    out.weaponRotZ = 0.22;
+    // Arch upper torso & head UPWARD staring straight at the looming blade overhead!
+    out.bones.spineX = -0.36 + strain * 0.35;
+    out.bones.spineY = 0.14;
+    // Right arm thrust HIGH ABOVE HEAD gripping sword hilt
+    out.bones.rArmX = -2.28 + strain;
+    out.bones.rArmY = 0.22;
+    out.bones.rArmZ = 1.02;
+    out.bones.rForeX = -0.52;
+    out.bones.rForeY = 0.25;
+    // Left arm thrust HIGH reaching across to brace the blade tail/spine desperately!
+    out.bones.lArmX = -2.36 - strain;
+    out.bones.lArmY = -0.38;
+    out.bones.lArmZ = -0.94;
+    out.bones.lForeX = -0.48;
+    out.bones.lForeY = -0.32;
+    // PROVEN Gundam GLB single-knee kneel: right shin flat on ground, left foot planted!
+    out.bones.lLegX = -1.48;
+    out.bones.lLegZ = 0.1;
+    out.bones.lKneeX = 1.48;
+    out.bones.rLegX = -0.02;
+    out.bones.rLegZ = -0.1;
+    out.bones.rKneeX = 1.56;
+    return out;
+  }
+
+  // === Phase 3: Independent Class Combo Execution Animations (0..1) ===
+  const r = routeId ?? 'alpha';
+  const hitPulse = (center: number, width = 0.11) =>
+    Math.max(0, 1 - Math.abs(p - center) / width);
+
+  if (role === 'defender') {
+    const j1 = hitPulse(0.22, 0.12);
+    const j2 = hitPulse(0.44, 0.12);
+    const j3 = hitPulse(0.66, 0.12);
+    const j4 = hitPulse(0.88, 0.14);
+    if (r === 'alpha') {
+      // Fire: chin-snapped back on uppercut -> whipped left/right in midair -> slammed flat!
+      out.bodyRotX = -0.38 * j1 - 0.25 * j2 - 0.25 * j3 + 0.55 * j4;
+      out.bodyRotZ = -0.42 * j2 + 0.42 * j3;
+      out.bodyRotY = 0.55 * j2 - 0.55 * j3;
+      out.bones.lArmZ = -1.65;
+      out.bones.rArmZ = 1.65;
+      out.bones.lArmX = -0.9 * (j1 + j2 + j3);
+      out.bones.rArmX = -0.9 * (j1 + j2 + j3);
+      out.bones.lLegX = -0.55;
+      out.bones.lKneeX = 0.85;
+      out.bones.rLegX = 0.35;
+    } else if (r === 'beta') {
+      // Thunder: violent sideways flinch from each blink hit + electrocution jitter!
+      const jitter = Math.sin(clock * 85) * 0.18;
+      out.bodyRotZ = 0.5 * j1 - 0.5 * j2 + jitter * (0.4 + j4);
+      out.bodyRotX = 0.48 * j3 - 0.35 * j4 + jitter * 0.6;
+      out.bodyRotY = -0.45 * j1 + 0.45 * j2;
+      out.bones.lArmZ = -1.65;
+      out.bones.rArmZ = 1.65;
+      out.bones.lArmX = -0.45;
+      out.bones.rArmX = -0.45;
+    } else if (r === 'gamma') {
+      // Water: chest-arched slash recoil -> kicked violently FORWARD (facing away!) on Hit 3 & 4!
+      if (p < 0.62) {
+        out.bodyRotX = -0.36 * (j1 + j2);
+        out.bodyRotY = 0.72 * j1 - 0.72 * j2;
+        out.bones.lArmX = -0.8;
+        out.bones.rArmX = -0.8;
+      } else {
+        out.bodyRotX = 0.58 * (j3 + j4) + 0.25;
+        out.bones.spineX = 0.45;
+        out.bones.lArmX = -1.35;
+        out.bones.rArmX = -1.25;
+        out.bones.lLegX = -0.5;
+        out.bones.rLegX = 0.6;
+      }
+    } else {
+      // Witch: suspended helplessly inside curse bind, violently rattled by converging orbs & scythe slash!
+      out.bodyRotX = -0.42 - 0.32 * (j2 + j3) + 0.62 * j4;
+      out.bodyRotZ = 0.35 * j2 - 0.42 * j4;
+      out.bodyRotY = Math.sin(p * Math.PI * 2.5) * 0.4;
+      out.bones.lArmZ = -1.7;
+      out.bones.rArmZ = 1.7;
+      out.bones.lLegX = 0.28;
+      out.bones.rLegX = 0.14;
+      out.bones.lKneeX = 0.48;
+      out.bones.rKneeX = 0.62;
+    }
+    return out;
+  }
+
+  // Attacker 4 completely distinct class combo animations synced to REAL contact at p = 0.22 / 0.44 / 0.66 / 0.88!
+  if (r === 'alpha') {
+    // FIRE · 焚天断狱斩: Brutal Uppercut Launch -> Mid-Air Cross Cleaves -> Meteor Two-Handed Slam + Single-Knee Kneel!
+    if (p < 0.26) {
+      const t = easeOutCubic(p / 0.26);
+      out.bodyRotY = lerp(-0.62, 0.78, t);
+      out.bones.spineX = lerp(0.32, -0.26, t);
+      out.bones.spineY = lerp(-0.55, 0.65, t);
+      out.bones.rArmX = lerp(0.35, -2.75, t);
+      out.bones.lArmX = lerp(0.25, -2.4, t);
+      out.weaponRotX = lerp(0.95, -1.95, t);
+      out.bones.lLegX = -0.35;
+      out.bones.rLegX = 0.3;
+    } else if (p < 0.48) {
+      const t = easeOutCubic((p - 0.26) / 0.22);
+      out.bodyRotY = lerp(0.78, -0.95, t);
+      out.bones.spineY = lerp(0.65, -0.78, t);
+      out.bones.rArmX = lerp(-2.2, -0.85, t);
+      out.bones.rArmZ = lerp(0.7, 1.95, t);
+      out.weaponRotZ = lerp(-1.1, 1.25, t);
+      out.weaponRotY = lerp(-0.9, 1.1, t);
+      out.bones.lLegX = -0.65;
+      out.bones.lKneeX = 0.95;
+      out.bones.rLegX = 0.45;
+    } else if (p < 0.7) {
+      const t = easeOutCubic((p - 0.48) / 0.22);
+      out.bodyRotY = lerp(-0.95, 0.92, t);
+      out.bones.spineY = lerp(-0.78, 0.78, t);
+      out.bones.rArmX = lerp(-0.85, -1.85, t);
+      out.bones.rArmZ = lerp(1.95, 0.65, t);
+      out.weaponRotZ = lerp(1.25, -1.15, t);
+      out.weaponRotY = lerp(1.1, -0.95, t);
+    } else if (p < 0.89) {
+      const t = easeOutCubic((p - 0.7) / 0.19);
+      out.bodyRotY = 0;
+      out.bones.rArmX = lerp(-2.95, 0.16, t);
+      out.bones.lArmX = lerp(-2.95, 0.16, t);
+      out.bones.rArmY = 0.5;
+      out.bones.lArmY = -0.5;
+      out.weaponRotX = lerp(-2.45, 0.86, t);
+      out.weaponRotY = 0;
+      out.weaponRotZ = 0;
+      out.bones.spineX = lerp(-0.32, 0.62, t);
+      out.bones.lLegX = lerp(-0.75, -1.46, t);
+      out.bones.lKneeX = lerp(1.2, 1.46, t);
+      out.bones.rLegX = lerp(0.35, -0.02, t);
+      out.bones.rKneeX = lerp(0.8, 1.56, t);
+    } else {
+      // Heroic single-knee crater kneel hold!
+      out.bodyPosY = -0.44;
+      out.bodyRotY = 0;
+      out.bones.rArmX = -0.14;
+      out.bones.lArmX = -0.14;
+      out.bones.rArmY = 0.52;
+      out.bones.lArmY = -0.52;
+      out.weaponRotX = 0.92;
+      out.bones.spineX = 0.36;
+      out.bones.lLegX = -1.46;
+      out.bones.lKneeX = 1.46;
+      out.bones.rLegX = -0.02;
+      out.bones.rKneeX = 1.56;
+    }
+  } else if (r === 'beta') {
+    // THUNDER · 苍穹裂空闪: Crouch Iaijutsu -> Triangle Z-Blink Horizontal Thrusts -> Diving Thunderbolt Spear Plunge!
+    if (p < 0.18) {
+      const t = easeOutCubic(p / 0.18);
+      out.bodyPosY = -0.24 * t;
+      out.bodyRotY = -0.95 * t;
+      out.bones.spineX = 0.42 * t;
+      out.bones.rArmX = 0.25;
+      out.bones.rForeX = -0.95;
+      out.weaponRotX = -0.12;
+      out.weaponRotY = 0.6;
+      out.bones.lLegX = -0.68;
+      out.bones.lKneeX = 1.05;
+      out.bones.rLegX = 0.58;
+    } else if (p < 0.38) {
+      // LEFT flank lightning thrust — smooth continuous follow-through into crouch!
+      const t = easeInOutQuad(Math.min(1, (p - 0.18) / 0.18));
+      out.bodyRotX = lerp(0.18, 0.28, t);
+      out.bodyRotY = lerp(-0.9, 0.55, t);
+      out.bones.spineX = lerp(0.4, 0.26, t);
+      out.bones.rArmX = lerp(-0.5, -1.52, t);
+      out.bones.rForeX = lerp(-0.6, -0.08, t);
+      out.weaponRotX = lerp(-0.15, -0.04, t);
+      out.bones.lLegX = -0.68;
+      out.bones.lKneeX = 0.92;
+      out.bones.rLegX = 0.65;
+    } else if (p < 0.6) {
+      // RIGHT flank reverse cross-slash!
+      const t = easeInOutQuad(Math.min(1, (p - 0.38) / 0.18));
+      out.bodyRotX = 0.22;
+      out.bodyRotY = lerp(0.55, -0.88, t);
+      out.bones.spineY = lerp(0.52, -0.7, t);
+      out.bones.rArmX = lerp(-1.42, -0.85, t);
+      out.bones.rArmZ = lerp(0.75, 1.88, t);
+      out.weaponRotZ = lerp(-0.85, 1.05, t);
+      out.bones.lLegX = -0.6;
+      out.bones.rLegX = 0.58;
+    } else if (p < 0.78) {
+      // BEHIND spine piercing stab!
+      const t = easeInOutQuad(Math.min(1, (p - 0.6) / 0.16));
+      out.bodyRotX = lerp(0.22, 0.3, t);
+      out.bodyRotY = lerp(-0.4, 0.15, t);
+      out.bones.rArmX = lerp(-0.85, -1.58, t);
+      out.bones.rForeX = lerp(-0.32, -0.06, t);
+      out.weaponRotX = -0.06;
+      out.bones.lArmZ = -1.52;
+      out.bones.lLegX = -0.72;
+      out.bones.rLegX = 0.68;
+    } else {
+      // Overhead diving spear plunge straight into ground!
+      const t = easeInOutQuad(Math.min(1, (p - 0.78) / 0.18));
+      out.bodyRotX = lerp(0.45, 0.18, t);
+      out.bones.rArmX = lerp(-2.7, 0.2, t);
+      out.bones.lArmX = lerp(-2.5, 0.2, t);
+      out.weaponRotX = lerp(-1.75, 1.2, t);
+      out.bones.spineX = lerp(-0.2, 0.54, t);
+      out.bones.lLegX = -1.24;
+      out.bones.lKneeX = 1.35;
+      out.bones.rLegX = 0.14;
+      out.bones.rKneeX = 1.35;
+    }
+  } else if (r === 'gamma') {
+    // WATER · 怒涛回澜旋: Flowing Arc Sweep -> 360° Orbital Dash Slash -> Flying Spinning Roundhouse Back-Kick -> Tidal Push!
+    if (p < 0.24) {
+      const t = easeOutCubic(p / 0.24);
+      out.bodyRotY = lerp(-0.7, 0.85, t);
+      out.bodyRotZ = -0.18;
+      out.bones.rArmX = lerp(-0.3, -1.1, t);
+      out.bones.rArmZ = lerp(1.2, 1.85, t);
+      out.weaponRotY = lerp(-0.6, 0.9, t);
+    } else if (p < 0.56) {
+      // Silky gliding spin-slash around defender's flank!
+      const t = easeInOutQuad((p - 0.24) / 0.32);
+      out.bodyRotX = 0.22;
+      out.bodyRotY = lerp(0.85, Math.PI * 2, t);
+      out.bodyRotZ = lerp(-0.18, -0.24, Math.sin(t * Math.PI));
+      out.bones.rArmZ = 1.85;
+      out.bones.rArmX = -0.88;
+      out.bones.lArmZ = -1.52;
+      out.weaponRotY = 0.92;
+      out.weaponRotZ = 0.36;
+      out.bones.lLegX = -0.4;
+      out.bones.rLegX = 0.34;
+    } else if (p < 0.78) {
+      // Smooth coiled rise into flying spinning roundhouse back-kick!
+      const raw = (p - 0.56) / 0.22;
+      const kt = Math.sin(raw * Math.PI);
+      out.bodyRotY = lerp(0, 1.05, easeInOutQuad(raw));
+      out.bodyRotZ = -0.38 * kt;
+      out.bodyRotX = -0.14 * kt;
+      out.bones.rLegX = -1.58 * kt;
+      out.bones.rKneeX = lerp(0.45, 0.12, kt);
+      out.bones.lLegX = 0.32 * kt;
+      out.bones.lKneeX = 0.62;
+      out.bones.lArmZ = -1.62;
+      out.bones.rArmZ = 1.48;
+    } else {
+      // Smooth follow-through into twin-hand / trident tidal blast surge!
+      const t = easeInOutQuad((p - 0.78) / 0.22);
+      out.bodyRotX = lerp(-0.08, 0.26, t);
+      out.bodyRotY = lerp(0.7, 0, t);
+      out.bones.spineX = lerp(0.12, 0.34, t);
+      out.bones.lArmX = lerp(-0.45, -1.52, t);
+      out.bones.rArmX = lerp(-0.45, -1.52, t);
+      out.bones.lForeX = lerp(-0.6, -0.15, t);
+      out.bones.rForeX = lerp(-0.6, -0.15, t);
+      out.weaponRotX = lerp(-1.0, 0.24, t);
+      out.bones.lLegX = lerp(-0.35, -0.78, t);
+      out.bones.lKneeX = lerp(0.55, 0.92, t);
+      out.bones.rLegX = lerp(0.28, 0.6, t);
+    }
+  } else {
+    // WITCH · 冥月噬魂阵: Levitating One-Hand Lift -> Twin-Arm Soul-Orb Barrage -> Mid-Air Scythe Reap!
+    if (p < 0.24) {
+      // One-hand telekinetic hoist upward!
+      const t = easeOutCubic(p / 0.24);
+      out.bodyRotX = -0.16;
+      out.bones.lArmX = lerp(-0.4, -2.55, t);
+      out.bones.lArmZ = -0.9;
+      out.bones.rArmX = -0.6;
+      out.bones.rArmZ = 1.45;
+      out.weaponRotX = -1.55;
+      out.bones.lLegX = 0.22;
+      out.bones.rLegX = -0.15;
+      out.bones.rKneeX = 0.55;
+    } else if (p < 0.68) {
+      // Regal floating conductor commanding converging soul orbs with BOTH arms!
+      const wave = Math.sin(((p - 0.24) / 0.44) * Math.PI * 3);
+      out.bodyRotX = -0.12;
+      out.bodyRotY = wave * 0.28;
+      out.bones.lArmX = -1.6 + wave * 0.55;
+      out.bones.rArmX = -1.6 - wave * 0.55;
+      out.bones.lArmZ = -1.1;
+      out.bones.rArmZ = 1.1;
+      out.bones.lForeX = -0.35;
+      out.bones.rForeX = -0.35;
+      out.weaponRotX = -1.25;
+      out.bones.lLegX = 0.26;
+      out.bones.rLegX = -0.1;
+      out.bones.lKneeX = 0.48;
+      out.bones.rKneeX = 0.68;
+    } else {
+      // Swoop beside floating victim -> giant diagonal reaping scythe slash!
+      const t = easeOutCubic((p - 0.68) / 0.24);
+      out.bodyRotY = lerp(1.15, -1.25, t);
+      out.bodyRotX = 0.18;
+      out.bones.spineY = lerp(0.75, -0.85, t);
+      out.bones.rArmX = lerp(-2.45, -0.2, t);
+      out.bones.rArmZ = lerp(0.45, 2.05, t);
+      out.bones.lArmX = lerp(-1.8, -0.3, t);
+      out.weaponRotX = lerp(-1.75, 0.55, t);
+      out.weaponRotY = lerp(-1.1, 1.35, t);
+      out.weaponRotZ = lerp(-0.85, 0.85, t);
+    }
+  }
   return out;
 }

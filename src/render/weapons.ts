@@ -320,50 +320,86 @@ function buildMortalBeamSaber(): WeaponBuildResult {
   emitterCollar.position.z = 0.44;
   group.add(emitterCollar);
 
-  // Animated focusing ring floating right at blade root
-  const focusRing = new THREE.Mesh(new THREE.TorusGeometry(0.095, 0.01, 6, 16), m.energyCore);
-  focusRing.position.z = 0.47;
-  group.add(focusRing);
-  animatedParts.push(focusRing);
+  // Solid brushed steel ricasso collar right above crossguard (real metallic blade root!)
+  const ricasso = tagSolid(new THREE.Mesh(new THREE.BoxGeometry(0.145, 0.068, 0.16), m.frame));
+  ricasso.position.z = 0.45;
+  group.add(ricasso);
 
-  // Tapered crisp silver-cyan beam blade (diamond cross-section extruded spine + translucent sheath)
+  // Realistic FORGED-STEEL metallic blade (dark fuller spine + brushed steel body + mirror chrome edges!)
+  const steelFlatMat = new THREE.MeshStandardMaterial({
+    color: 0xb8c4d0,
+    metalness: 0.93,
+    roughness: 0.24,
+  });
+  const chromeEdgeMat = new THREE.MeshStandardMaterial({
+    color: 0xf1f5f9,
+    metalness: 0.98,
+    roughness: 0.1,
+  });
+  const fullerMat = new THREE.MeshStandardMaterial({
+    color: 0x334155,
+    metalness: 0.88,
+    roughness: 0.36,
+  });
+
+  // Main brushed steel blade body (broad double-edged tapered greatsword silhouette!)
   const coreGeo = makeExtruded(
     [
       [0, 0.0],
-      [0.042, 0.14],
-      [0.032, 1.58],
-      [0, 1.98],
-      [-0.032, 1.58],
-      [-0.042, 0.14],
+      [0.088, 0.08],
+      [0.072, 1.56],
+      [0, 2.02],
+      [-0.072, 1.56],
+      [-0.088, 0.08],
     ],
-    0.048,
-    0.014,
-    0.014,
+    0.036,
+    0.01,
+    0.01,
   );
   coreGeo.rotateX(Math.PI / 2);
-  const coreBlade = new THREE.Mesh(coreGeo, m.energyCore);
-  coreBlade.position.z = 0.45;
+  const coreBlade = tagSolid(new THREE.Mesh(coreGeo, steelFlatMat));
+  coreBlade.position.z = 0.44;
   group.add(coreBlade);
 
+  // Gleaming mirror-chrome beveled razor cutting edges
   const edgeGeo = makeExtruded(
     [
       [0, 0.0],
-      [0.068, 0.12],
-      [0.052, 1.6],
-      [0, 2.08],
-      [-0.052, 1.6],
-      [-0.068, 0.12],
+      [0.122, 0.1],
+      [0.098, 1.58],
+      [0, 2.12],
+      [-0.098, 1.58],
+      [-0.122, 0.1],
     ],
-    0.018,
-    0.008,
-    0.008,
+    0.012,
+    0.005,
+    0.005,
   );
   edgeGeo.rotateX(Math.PI / 2);
-  const edgeBlade = new THREE.Mesh(edgeGeo, m.energyPane);
-  edgeBlade.position.z = 0.45;
+  const edgeBlade = tagSolid(new THREE.Mesh(edgeGeo, chromeEdgeMat));
+  edgeBlade.position.z = 0.44;
   group.add(edgeBlade);
 
-  // Subtle non-bloom aura
+  // Recessed dark machined steel fuller & center ridge running 70% down blade
+  const fullerGeo = makeExtruded(
+    [
+      [0, 0.04],
+      [0.028, 0.1],
+      [0.018, 1.32],
+      [0, 1.48],
+      [-0.018, 1.32],
+      [-0.028, 0.1],
+    ],
+    0.048,
+    0.005,
+    0.005,
+  );
+  fullerGeo.rotateX(Math.PI / 2);
+  const fuller = tagSolid(new THREE.Mesh(fullerGeo, fullerMat));
+  fuller.position.z = 0.44;
+  group.add(fuller);
+
+  // Subtle steel-sheen aura (only shown during active swing!)
   const auraGeo = new THREE.CylinderGeometry(0.06, 0.12, 2.08, 10, 1, true);
   auraGeo.rotateX(Math.PI / 2);
   const aura = new THREE.Mesh(auraGeo, m.aura);

@@ -110,6 +110,37 @@ export class SimpleFightAI {
     m.planTimer++;
     if (m.pressCooldown > 0) m.pressCooldown--;
 
+    // Handle active RB Combo Clash standoff QTE for AI bots!
+    if (engine.clash && engine.clash.phase === 'duel') {
+      const c = engine.clash;
+      const pressFace = (b: 'A' | 'B' | 'X' | 'Y') => {
+        if (b === 'A') inp.pressA = true;
+        else if (b === 'B') inp.pressB = true;
+        else if (b === 'X') inp.pressX = true;
+        else if (b === 'Y') inp.pressY = true;
+      };
+      if (f.id === c.defenderId && m.pressCooldown <= 0) {
+        const expected = c.defButtons[c.defIndex];
+        if (expected && Math.random() < (tier === 'hard' ? 0.08 : tier === 'normal' ? 0.045 : 0.02)) {
+          pressFace(expected);
+          m.pressCooldown = tier === 'hard' ? 28 : tier === 'normal' ? 42 : 68;
+        }
+        return inp;
+      }
+      if (f.id === c.attackerId && m.pressCooldown <= 0) {
+        if (!c.selectedRoute) {
+          const opts: ('A' | 'B' | 'X' | 'Y')[] = ['A', 'B', 'X', 'Y'];
+          pressFace(opts[Math.floor(Math.random() * opts.length)]);
+          m.pressCooldown = tier === 'hard' ? 18 : 28;
+        } else {
+          const expected = c.atkButtons[c.atkIndex];
+          if (expected) pressFace(expected);
+          m.pressCooldown = tier === 'hard' ? 18 : tier === 'normal' ? 26 : 38;
+        }
+        return inp;
+      }
+    }
+
     // Complete 2v2 deity-bond QTE automatically after a human-like beat
     if (f.bondQte && m.planTimer % (tier === 'hard' ? 18 : 30) === 0) {
       const btn = f.bondQte.buttons[f.bondQte.index];

@@ -3,6 +3,13 @@ import {
   BASE_MAX_HP,
   BASE_MOVE_SPEED,
   BOND_QTE_TIMER_FRAMES,
+  CLASH_COOLDOWN_FRAMES,
+  CLASH_DUEL_FRAMES,
+  CLASH_EXEC_FRAMES,
+  CLASH_INTRO_FRAMES,
+  CLASH_RANGE,
+  CLASH_ROUTE_BY_BUTTON,
+  CLASH_ROUTES,
   COMBO_ROUTES,
   COUNTER_WINDOW_FRAMES,
   DASH_COOLDOWN_FRAMES,
@@ -35,6 +42,8 @@ import {
   WITCH_CLONE_HP,
 } from './data';
 import type {
+  ClashAnchorSlot,
+  ClashState,
   DeityFamily,
   DirectionMod,
   FaceButton,
@@ -108,6 +117,9 @@ export class GameEngine {
   public slowMoFrames = 0;
   public shake = 0;
   public winnerTeam: -1 | 0 | 1 = -1;
+  /** Active RB-triggered 3s mutual-freeze combo standoff (连招待读区间). */
+  public clash: ClashState | null = null;
+  public clashCooldown = 0;
   /** Toggleable player enemy lock-on (D-Pad → / key Q). */
   public lockOnEnabled = true;
   /** 1.5s (90f) ready countdown before combat goes live ("Wait... START!"). */
@@ -167,6 +179,8 @@ export class GameEngine {
     this.slowMoFrames = 0;
     this.shake = 0;
     this.winnerTeam = -1;
+    this.clash = null;
+    this.clashCooldown = 0;
     this.roundStartTimer = 90; // 1.5s ready phase!
     this.startHoldFrames = 0;
     this.cinematicTimer = 0;
@@ -373,10 +387,19 @@ export class GameEngine {
       return;
     }
 
+    if (this.clashCooldown > 0) this.clashCooldown--;
+
+    // Active RB Combo Clash Standoff (intro slow-mo close-up -> 3s mutual freeze duel -> independent class combo!)
+    if (this.clash) {
+      this.stepClash(inputs);
+      return;
+    }
+
     if (this.hitstopFrames > 0) {
       // Keep pre-input combo queue LIVE during hitstop freeze frames (SF6 / DMC style)!
       for (const f of this.fighters) {
         const fi = inputs[f.id];
+        if (fi?.pressRB && this.tryStartClash(f)) return;
         if (fi && (f.state === 'attack' || f.state === 'recovery' || f.state === 'dodge' || f.state === 'idle' || f.state === 'move')) {
           this.bufferComboInput(f, fi);
         }
@@ -423,6 +446,9 @@ export class GameEngine {
 
     for (const f of this.fighters) {
       const inp = inputs[f.id] ?? emptyInput();
+      if (inp.pressRB && this.tryStartClash(f)) {
+        return;
+      }
       this.updateFighter(f, inp);
     }
 
@@ -1327,6 +1353,580 @@ export class GameEngine {
     const prevHist = this.routeHistories.get(f.id) ?? [];
     if (prevHist.length === 0) return false;
     return matchRouteCandidates([...prevHist, skillId], f.evoTier >= 2) !== null;
+  }
+
+  public canStartClash(f: FighterState): FighterState | null {
+    if (this.clash || this.clashCooldown > 0 || this.roundStartTimer > 0 || this.winnerTeam !== -1) return null;
+    if (f.isClone || f.state === 'ko' || f.state === 'hitstun' || f.state === 'launch' || f.state === 'knockdown' || f.state === 'transform' || f.state === 'qte_evo') {
+      return null;
+    }
+    let best: FighterState | null = null;
+    let bestDist = CLASH_RANGE;
+    for (const o of this.fighters) {
+      if (o.team === f.team || o.state === 'ko' || o.isClone) continue;
+      const isStruck = o.state === 'hitstun' || o.state === 'launch' || o.paralysisStunFrames > 0 || o.flashFrames > 0;
+      if (!isStruck) continue;
+      const d = Math.hypot(o.x - f.x, o.z - f.z);
+      if (d <= bestDist) {
+        bestDist = d;
+        best = o;
+      }
+    }
+    return best;
+  }
+
+  private tryStartClash(attacker: FighterState): boolean {
+    const defender = this.canStartClash(attacker);
+    if (!defender) return false;
+
+    // Position fighters cleanly face-to-face at crisp dueling distance (2.6m)
+    const dx = defender.x - attacker.x;
+    const dz = defender.z - attacker.z;
+    const d = Math.hypot(dx, dz) || 1;
+    const nx = dx / d;
+    const nz = dz / d;
+    const midX = (attacker.x + defender.x) * 0.5;
+    const midZ = (attacker.z + defender.z) * 0.5;
+    const halfGap = 1.3;
+    const clampArena = (x: number, z: number): [number, number] => {
+      const len = Math.hypot(x, z);
+      if (len > ARENA_RADIUS - 1.2) {
+        const s = (ARENA_RADIUS - 1.2) / len;
+        return [x * s, z * s];
+      }
+      return [x, z];
+    };
+    const [ax, az] = clampArena(midX - nx * halfGap, midZ - nz * halfGap);
+    const [vx, vz] = clampArena(midX + nx * halfGap, midZ + nz * halfGap);
+
+    attacker.x = ax;
+    attacker.z = az;
+    attacker.y = 0;
+    attacker.vx = 0;
+    attacker.vy = 0;
+    attacker.vz = 0;
+    attacker.yaw = Math.atan2(vx - ax, vz - az);
+    attacker.state = 'idle';
+    attacker.stateFrame = 0;
+    attacker.activeSkill = null;
+    attacker.pendingAutoFinisher = null;
+    attacker.pendingJumpStrike = null;
+    attacker.pendingWaterFollowup = null;
+    attacker.thunderCharge = null;
+    attacker.comboInputQueue = [];
+    attacker.comboInputTimer = 0;
+    attacker.clashRole = 'attacker';
+    attacker.clashLocked = true;
+    attacker.clashExecRoute = null;
+    attacker.clashExecProgress = 0;
+    attacker.targetId = defender.id;
+    attacker.invulnFrames = 320;
+
+    defender.x = vx;
+    defender.z = vz;
+    defender.y = 0;
+    defender.vx = 0;
+    defender.vy = 0;
+    defender.vz = 0;
+    defender.yaw = Math.atan2(ax - vx, az - vz);
+    defender.state = 'hitstun';
+    defender.stateFrame = 0;
+    defender.stateDuration = CLASH_INTRO_FRAMES + CLASH_DUEL_FRAMES + 60;
+    defender.activeSkill = null;
+    defender.pendingAutoFinisher = null;
+    defender.pendingJumpStrike = null;
+    defender.pendingWaterFollowup = null;
+    defender.thunderCharge = null;
+    defender.escapeQte = null;
+    defender.hitstunEscapeDelay = 0;
+    defender.hitstunEscapeWindow = 0;
+    defender.clashRole = 'defender';
+    defender.clashLocked = true;
+    defender.clashExecRoute = null;
+    defender.clashExecProgress = 0;
+    defender.targetId = attacker.id;
+    defender.invulnFrames = 320;
+
+    // Generate 3 random escape QTE keys + body/weapon anchors on attacker (hilt, blade_tip, eye, hand_l, hand_r)
+    const pool: FaceButton[] = ['A', 'B', 'X', 'Y'];
+    const defButtons: FaceButton[] = [];
+    for (let i = 0; i < 3; i++) {
+      let pick = pool[Math.floor(this.rand() * pool.length)];
+      if (i > 0 && pick === defButtons[i - 1]) {
+        pick = pool[(pool.indexOf(pick) + 1) % pool.length];
+      }
+      defButtons.push(pick);
+    }
+    const anchorPool: ClashAnchorSlot[] = ['hilt', 'blade_tip', 'eye', 'hand_r', 'hand_l'];
+    const defAnchors: ClashAnchorSlot[] = [];
+    for (let i = 0; i < 3; i++) {
+      const idx = Math.floor(this.rand() * anchorPool.length);
+      defAnchors.push(anchorPool.splice(idx, 1)[0]);
+    }
+    // 4 weak points on the guarding defender
+    const atkAnchors: ClashAnchorSlot[] = ['eye', 'chest', 'hand_l', 'hand_r'];
+
+    this.clash = {
+      phase: 'intro',
+      attackerId: attacker.id,
+      defenderId: defender.id,
+      timer: CLASH_INTRO_FRAMES,
+      maxTimer: CLASH_INTRO_FRAMES,
+      selectedRoute: null,
+      atkButtons: [],
+      atkIndex: 0,
+      atkAnchors,
+      defButtons,
+      defIndex: 0,
+      defAnchors,
+      execHitsDone: 0,
+      atkMissFlash: 0,
+      defMissFlash: 0,
+      lastShatterSlot: null,
+      baseMidX: (ax + vx) * 0.5,
+      baseMidZ: (az + vz) * 0.5,
+      baseDirX: nx,
+      baseDirZ: nz,
+    };
+    this.hitstopFrames = 0;
+    this.slowMoFrames = 0;
+    this.shake = 0.22;
+    this.setLabel(attacker, '连招待读 · 破绽锁定!');
+    this.setLabel(defender, '互相定身 · 准备脱身QTE!');
+    this.emit({
+      kind: 'clash_start',
+      x: midX,
+      y: 1.5,
+      z: midZ,
+      colorHex: 0xfde047,
+      fighterId: attacker.id,
+      targetId: defender.id,
+      text: '连招待读!',
+      scale: 1.5,
+    });
+    return true;
+  }
+
+  private clearClash(attacker?: FighterState, defender?: FighterState): void {
+    if (attacker) {
+      attacker.clashRole = null;
+      attacker.clashLocked = false;
+      attacker.clashExecRoute = null;
+      attacker.clashExecProgress = 0;
+      attacker.invulnFrames = Math.min(attacker.invulnFrames, 20);
+    }
+    if (defender) {
+      defender.clashRole = null;
+      defender.clashLocked = false;
+      defender.clashExecRoute = null;
+      defender.clashExecProgress = 0;
+      defender.invulnFrames = Math.min(defender.invulnFrames, 36);
+    }
+    this.clash = null;
+    this.clashCooldown = CLASH_COOLDOWN_FRAMES;
+  }
+
+  private stepClash(inputs: Record<string, PlayerInput>): void {
+    const c = this.clash;
+    if (!c) return;
+    const atk = this.getFighter(c.attackerId);
+    const def = this.getFighter(c.defenderId);
+    if (!atk || !def || atk.state === 'ko' || def.state === 'ko') {
+      this.clearClash(atk, def);
+      return;
+    }
+
+    if (c.atkMissFlash > 0) c.atkMissFlash--;
+    if (c.defMissFlash > 0) c.defMissFlash--;
+    c.timer--;
+
+    // Keep both fighters facing each other tightly during standoff
+    atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+    def.yaw = Math.atan2(atk.x - def.x, atk.z - def.z);
+    atk.y = 0;
+    def.y = 0;
+    atk.stateFrame++;
+    def.stateFrame++;
+
+    if (c.phase === 'intro') {
+      if (c.timer <= 0) {
+        c.phase = 'duel';
+        c.timer = CLASH_DUEL_FRAMES;
+        c.maxTimer = CLASH_DUEL_FRAMES;
+        this.setLabel(atk, '按 A火 / B雷 / X水 / Y巫 选职业连招!');
+        this.setLabel(def, '3s内按 3 键脱身!');
+      }
+      return;
+    }
+
+    if (c.phase === 'duel') {
+      const aInp = inputs[atk.id] ?? emptyInput();
+      const dInp = inputs[def.id] ?? emptyInput();
+      const aBtn = this.getPressedFaceButton(aInp);
+      const dBtn = this.getPressedFaceButton(dInp);
+
+      // Process Defender 3-key escape QTE (appears one by one on attacker's hilt/blade/hand/eye)
+      if (dBtn) {
+        const expectedDef = c.defButtons[c.defIndex];
+        if (dBtn === expectedDef) {
+          c.defIndex++;
+          this.emit({
+            kind: 'qte_step',
+            x: atk.x,
+            y: 1.75,
+            z: atk.z,
+            colorHex: 0x38bdf8,
+            fighterId: def.id,
+            text: `破解 ${c.defIndex}/3`,
+          });
+          if (c.defIndex >= 3) {
+            // Defender escapes faster than Attacker finishes 4 keys!
+            // Attacker AUTOMATICALLY dodges away with ZERO dodge CD!
+            const backX = -Math.sin(atk.yaw);
+            const backZ = -Math.cos(atk.yaw);
+            const midX = (atk.x + def.x) * 0.5;
+            const midZ = (atk.z + def.z) * 0.5;
+            this.clearClash(atk, def);
+            atk.state = 'dodge';
+            atk.stateFrame = 0;
+            atk.stateDuration = 16;
+            atk.dodgeCooldown = 0; // ZERO dodge cooldown!
+            atk.invulnFrames = 24;
+            atk.vx = backX * 26.0;
+            atk.vz = backZ * 26.0;
+            def.state = 'idle';
+            def.stateFrame = 0;
+            def.invulnFrames = 38;
+            def.vx = -backX * 6.0;
+            def.vz = -backZ * 6.0;
+            this.shake = 0.25;
+            this.setLabel(atk, '被脱身 · 自动闪避 (无CD)');
+            this.setLabel(def, '脱身反制成功!');
+            this.emit({
+              kind: 'clash_escape',
+              x: midX,
+              y: 1.5,
+              z: midZ,
+              colorHex: 0x38bdf8,
+              fighterId: def.id,
+              targetId: atk.id,
+              text: '脱身成功! 攻方自动闪避',
+              scale: 1.5,
+            });
+            return;
+          }
+        } else {
+          c.defMissFlash = 14;
+          this.emit({ kind: 'clash_miss', x: def.x, y: 1.6, z: def.z, colorHex: 0xf43f5e, fighterId: def.id });
+        }
+      }
+
+      // Process Attacker 4-key class combo QTE (1st key selects class route, next 3 random from ABXY)
+      if (aBtn) {
+        if (!c.selectedRoute) {
+          const routeId = CLASH_ROUTE_BY_BUTTON[aBtn];
+          const routeMeta = CLASH_ROUTES[routeId];
+          const pool: FaceButton[] = ['A', 'B', 'X', 'Y'];
+          const seq: FaceButton[] = [aBtn];
+          for (let i = 0; i < 3; i++) {
+            let pick = pool[Math.floor(this.rand() * pool.length)];
+            if (pick === seq[seq.length - 1]) {
+              pick = pool[(pool.indexOf(pick) + 1 + Math.floor(this.rand() * 2)) % pool.length];
+            }
+            seq.push(pick);
+          }
+          c.selectedRoute = routeId;
+          c.atkButtons = seq;
+          c.atkIndex = 1; // Shatters weak point #1!
+          c.lastShatterSlot = c.atkAnchors[0];
+          this.shake = Math.max(this.shake, 0.2);
+          this.setLabel(atk, `破绽击碎 1/4 · ${routeMeta.shortName}!`);
+          this.emit({
+            kind: 'clash_shatter',
+            x: def.x,
+            y: 1.6,
+            z: def.z,
+            colorHex: routeMeta.accentHex,
+            fighterId: atk.id,
+            targetId: def.id,
+            text: `破绽碎! ${routeMeta.shortName}`,
+            scale: 1.3,
+          });
+        } else {
+          const expectedAtk = c.atkButtons[c.atkIndex];
+          const routeMeta = CLASH_ROUTES[c.selectedRoute];
+          if (aBtn === expectedAtk) {
+            c.lastShatterSlot = c.atkAnchors[c.atkIndex] ?? 'chest';
+            c.atkIndex++;
+            this.shake = Math.max(this.shake, 0.22 + c.atkIndex * 0.04);
+            this.setLabel(atk, `破绽击碎 ${c.atkIndex}/4!`);
+            this.emit({
+              kind: 'clash_shatter',
+              x: def.x,
+              y: 1.3 + (c.atkIndex % 2) * 0.35,
+              z: def.z,
+              colorHex: routeMeta.accentHex,
+              fighterId: atk.id,
+              targetId: def.id,
+              text: `破绽碎 ${c.atkIndex}/4!`,
+              scale: 1.35,
+            });
+            if (c.atkIndex >= 4) {
+              // Attacker WINS the clash -> enter independent class combo animation!
+              c.phase = 'combo_exec';
+              c.timer = CLASH_EXEC_FRAMES;
+              c.maxTimer = CLASH_EXEC_FRAMES;
+              c.execHitsDone = 0;
+              atk.clashExecRoute = c.selectedRoute;
+              def.clashExecRoute = c.selectedRoute;
+              atk.clashExecProgress = 0;
+              def.clashExecProgress = 0;
+              // Grant evolution affinity & resonance for choosing this class combo!
+              atk.resonance = Math.min(100, atk.resonance + 24);
+              if (routeMeta.family === 'fire') atk.affinityFire += 14;
+              else if (routeMeta.family === 'thunder') atk.affinityThunder += 14;
+              else if (routeMeta.family === 'water') atk.affinityWater += 14;
+              else if (routeMeta.family === 'witch') atk.affinityWitch += 14;
+              if (atk.evoTier === 0 && atk.evoRechooseReady && atk.evoTargetFamily) {
+                atk.evoRechooseReady = false;
+                atk.resonance = 100;
+              }
+              this.setLabel(atk, `${routeMeta.name}!`);
+              this.emit({
+                kind: 'clash_win',
+                x: def.x,
+                y: 1.7,
+                z: def.z,
+                colorHex: routeMeta.accentHex,
+                fighterId: atk.id,
+                targetId: def.id,
+                text: `${routeMeta.name}!`,
+                scale: 1.7,
+                routeId: c.selectedRoute,
+              });
+              return;
+            }
+          } else {
+            c.atkMissFlash = 14;
+            this.emit({ kind: 'clash_miss', x: atk.x, y: 1.6, z: atk.z, colorHex: 0xf43f5e, fighterId: atk.id });
+          }
+        }
+      }
+
+      if (c.timer <= 0) {
+        // 3s expired without winner -> break mutually apart cleanly
+        const backX = -Math.sin(atk.yaw);
+        const backZ = -Math.cos(atk.yaw);
+        this.clearClash(atk, def);
+        atk.state = 'idle';
+        atk.stateFrame = 0;
+        def.state = 'idle';
+        def.stateFrame = 0;
+        atk.vx = backX * 7.5;
+        atk.vz = backZ * 7.5;
+        def.vx = -backX * 7.5;
+        def.vz = -backZ * 7.5;
+        this.emit({
+          kind: 'clash_timeout',
+          x: (atk.x + def.x) * 0.5,
+          y: 1.5,
+          z: (atk.z + def.z) * 0.5,
+          colorHex: 0x94a3b8,
+          text: '对峙解除',
+        });
+      }
+      return;
+    }
+
+    // Phase 3: Independent Class Combo Execution Animation (4 TRUE contact hits over 2.3s!)
+    const routeId = c.selectedRoute ?? 'alpha';
+    const meta = CLASH_ROUTES[routeId];
+    const p = 1 - c.timer / Math.max(1, c.maxTimer);
+    atk.clashExecRoute = routeId;
+    def.clashExecRoute = routeId;
+    atk.clashExecProgress = p;
+    def.clashExecProgress = p;
+
+    // Drive REAL world-space contact positions relative to the saved duel axis!
+    const mx = c.baseMidX ?? (atk.x + def.x) * 0.5;
+    const mz = c.baseMidZ ?? (atk.z + def.z) * 0.5;
+    const fx = c.baseDirX ?? 0;
+    const fz = c.baseDirZ ?? 1;
+    const rx = -fz;
+    const rz = fx;
+    const lerpN = (a: number, b: number, t: number) => a + (b - a) * Math.max(0, Math.min(1, t));
+    const smooth = (t: number) => {
+      const k = Math.max(0, Math.min(1, t));
+      return k * k * (3 - 2 * k);
+    };
+    const placeLocal = (f: FighterState, fwd: number, side: number, h: number) => {
+      const wx = mx + fx * fwd + rx * side;
+      const wz = mz + fz * fwd + rz * side;
+      const dLen = Math.hypot(wx, wz);
+      if (dLen > ARENA_RADIUS - 0.9) {
+        const s = (ARENA_RADIUS - 0.9) / dLen;
+        f.x = wx * s;
+        f.z = wz * s;
+      } else {
+        f.x = wx;
+        f.z = wz;
+      }
+      f.y = Math.max(0, h);
+    };
+
+    if (routeId === 'alpha') {
+      // FIRE · 焚天断狱斩: charge straight in -> rising uppercut launch -> mid-air cross slashes -> meteor slam!
+      if (p < 0.22) {
+        const t = smooth(p / 0.22);
+        placeLocal(atk, lerpN(-1.25, -0.02, t), 0, 0);
+        placeLocal(def, lerpN(1.25, 0.95, t), 0, 0);
+      } else if (p < 0.44) {
+        const t = smooth((p - 0.22) / 0.22);
+        placeLocal(atk, lerpN(-0.02, 0.08, t), lerpN(0, -0.25, t), lerpN(0, 1.05, t));
+        placeLocal(def, lerpN(0.95, 1.05, t), 0, lerpN(0, 1.38, t));
+      } else if (p < 0.66) {
+        const t = smooth((p - 0.44) / 0.22);
+        placeLocal(atk, lerpN(0.08, 0.16, t), lerpN(-0.25, 0.28, t), lerpN(1.05, 1.15, t));
+        placeLocal(def, lerpN(1.05, 1.12, t), 0, lerpN(1.38, 1.25, t));
+      } else if (p < 0.88) {
+        const t = (p - 0.66) / 0.22;
+        const arcY = t < 0.45 ? lerpN(1.15, 2.75, t / 0.45) : lerpN(2.75, 0, smooth((t - 0.45) / 0.55));
+        placeLocal(atk, lerpN(0.16, 0.18, t), lerpN(0.28, 0, t), arcY);
+        placeLocal(def, lerpN(1.12, 1.15, t), 0, t < 0.5 ? 1.25 : lerpN(1.25, 0, smooth((t - 0.5) / 0.5)));
+      } else {
+        placeLocal(atk, 0.18, 0, 0);
+        placeLocal(def, 1.15, 0, 0);
+      }
+      atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+      def.yaw = Math.atan2(atk.x - def.x, atk.z - def.z);
+    } else if (routeId === 'beta') {
+      // THUNDER · 苍穹裂空闪: triangle Z-blink teleports around defender + sky dive plunge!
+      placeLocal(def, 0.65, 0, p > 0.66 && p < 0.88 ? Math.sin(((p - 0.66) / 0.22) * Math.PI) * 0.55 : 0);
+      if (p < 0.18) {
+        placeLocal(atk, -1.55, 0, 0);
+      } else if (p < 0.38) {
+        // Blink to LEFT flank right against defender!
+        placeLocal(atk, 0.68, -1.05, 0);
+      } else if (p < 0.6) {
+        // Blink to RIGHT flank right against defender!
+        placeLocal(atk, 0.68, 1.05, 0);
+      } else if (p < 0.78) {
+        // Blink directly BEHIND defender!
+        placeLocal(atk, 1.68, 0, 0);
+      } else {
+        // Blink HIGH ABOVE & DIVE straight down into front-center!
+        const t = smooth((p - 0.78) / 0.12);
+        placeLocal(atk, lerpN(0.62, -0.38, t), 0, lerpN(2.95, 0, t));
+      }
+      atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+      def.yaw = Math.atan2(atk.x - def.x, atk.z - def.z);
+    } else if (routeId === 'gamma') {
+      // WATER · 怒涛回澜旋: continuous 360° orbital dance hugging 1.08m around defender -> back-kick!
+      placeLocal(def, 0.65, 0, 0);
+      if (p < 0.22) {
+        const t = smooth(p / 0.22);
+        placeLocal(atk, lerpN(-1.25, -0.42, t), lerpN(0, -0.18, t), 0);
+        atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+        def.yaw = Math.atan2(atk.x - def.x, atk.z - def.z);
+      } else if (p < 0.66) {
+        const orbitT = (p - 0.22) / 0.44;
+        const ang = Math.PI + orbitT * Math.PI; // -fwd -> side -> straight behind (+fwd)
+        const dist = 1.06;
+        placeLocal(atk, 0.65 + Math.cos(ang) * dist, Math.sin(ang) * dist, Math.sin(orbitT * Math.PI) * 0.42);
+        atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+        def.yaw = Math.atan2(fx, fz); // starts turning defender away!
+      } else {
+        // Right behind defender delivering back-kick & forward tidal blast!
+        const t = smooth((p - 0.66) / 0.22);
+        placeLocal(atk, lerpN(1.62, 1.48, t), 0, Math.sin(t * Math.PI) * 0.35);
+        placeLocal(def, lerpN(0.65, 0.15, t), 0, 0);
+        atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+        // Victim faces AWAY from water god!
+        def.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+      }
+    } else {
+      // WITCH · 冥月噬魂阵: levitates victim 1.8m high while casting orbs from 2.9m, then swoops in for scythe reap!
+      const defY = p < 0.2 ? lerpN(0, 1.75, smooth(p / 0.2)) : p < 0.86 ? 1.75 : lerpN(1.75, 0, smooth((p - 0.86) / 0.14));
+      placeLocal(def, 0.65, 0, defY);
+      if (p < 0.68) {
+        const t = smooth(p / 0.25);
+        placeLocal(atk, lerpN(-1.3, -2.15, t), 0, lerpN(0.25, 1.05, t));
+      } else if (p < 0.88) {
+        // Rapid occult swoop straight into 1.05m mid-air contact beside defender for reaping scythe!
+        const t = smooth((p - 0.68) / 0.16);
+        placeLocal(atk, lerpN(-2.15, -0.35, t), lerpN(0, 0.35, t), lerpN(1.05, 1.62, t));
+      } else {
+        const t = smooth((p - 0.88) / 0.12);
+        placeLocal(atk, -0.35, 0.35, lerpN(1.62, 0.25, t));
+      }
+      atk.yaw = Math.atan2(def.x - atk.x, def.z - atk.z);
+      def.yaw = Math.atan2(atk.x - def.x, atk.z - def.z);
+    }
+
+    const hitPoints = [0.22, 0.44, 0.66, 0.88];
+    const nextHitIdx = c.execHitsDone;
+    if (nextHitIdx < hitPoints.length && p >= hitPoints[nextHitIdx]) {
+      const dmg = Math.round(meta.hitDamages[nextHitIdx] * FORMS[atk.form].damageMult);
+      def.hp = Math.max(0, def.hp - dmg);
+      def.flashFrames = 12;
+      atk.comboCount++;
+      atk.comboResetTimer = 180;
+      c.execHitsDone++;
+      this.shake = Math.max(this.shake, 0.3 + nextHitIdx * 0.12);
+      // Elemental status on final strike
+      if (nextHitIdx === 3) {
+        if (meta.family === 'fire') def.burnFrames = Math.max(def.burnFrames, 240);
+        else if (meta.family === 'thunder') def.paralysisStunFrames = Math.max(def.paralysisStunFrames, 54);
+        else if (meta.family === 'witch') def.soulBurnFrames = Math.max(def.soulBurnFrames ?? 0, 270);
+      }
+      this.emit({
+        kind: nextHitIdx === 3 ? 'launch' : 'hit',
+        x: def.x,
+        y: def.y + 1.15 + (nextHitIdx % 2) * 0.3,
+        z: def.z,
+        colorHex: meta.accentHex,
+        fighterId: atk.id,
+        targetId: def.id,
+        text: `${meta.hitLabels[nextHitIdx]} -${dmg}`,
+        scale: nextHitIdx === 3 ? 1.85 : 1.32,
+        routeId,
+        hitStep: nextHitIdx,
+      });
+    }
+
+    if (c.timer <= 0) {
+      const fx = Math.sin(atk.yaw);
+      const fz = Math.cos(atk.yaw);
+      this.clearClash(atk, def);
+      atk.state = 'idle';
+      atk.stateFrame = 0;
+      if (def.hp <= 0) {
+        def.state = 'ko';
+        def.stateFrame = 0;
+        def.vy = 7.2;
+        def.vx = fx * 11.5;
+        def.vz = fz * 11.5;
+        this.emit({ kind: 'ko', x: def.x, y: 1.5, z: def.z, colorHex: 0xf43f5e, text: 'KO!', scale: 2.0 });
+      } else if (meta.family === 'water') {
+        // Water combo ends knocking victim forward facing AWAY!
+        def.state = 'hitstun';
+        def.stateFrame = 0;
+        def.stateDuration = 54;
+        def.hitReact = 'stagger_fwd';
+        def.hitDirX = 0;
+        def.hitDirZ = -1;
+        def.vx = fx * 15.5;
+        def.vz = fz * 15.5;
+      } else {
+        def.state = 'launch';
+        def.stateFrame = 0;
+        this.setHitReaction(def, 'launch_blast', atk.x, atk.z);
+        def.vy = 7.8;
+        def.vx = fx * 12.2;
+        def.vz = fz * 12.2;
+      }
+      // Match victory check happens on next tick naturally
+    }
   }
 
   private hasStunnedEnemy(f: FighterState): boolean {

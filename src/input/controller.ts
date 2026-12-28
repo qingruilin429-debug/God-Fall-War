@@ -47,6 +47,7 @@ export type KeyAction =
   | 'ult'
   | 'evo'
   | 'rechoose'
+  | 'clash'
   | 'switchTarget'
   | 'toggleLock'
   | 'toggleCam'
@@ -67,6 +68,7 @@ export const DEFAULT_KEY_BINDINGS: KeyBindings = {
   ult: 'KeyR',
   evo: 'KeyQ',
   rechoose: 'KeyF',
+  clash: 'KeyE',
   switchTarget: 'Tab',
   toggleLock: 'KeyG',
   toggleCam: 'KeyC',
@@ -106,6 +108,7 @@ export type GamepadAction =
   | 'switchTarget'
   | 'evo'
   | 'rechoose'
+  | 'clash'
   | 'toggleCam'
   | 'reset'
   | 'toggleLock';
@@ -122,6 +125,7 @@ export const DEFAULT_GAMEPAD_BINDINGS: GamepadBindings = {
   ult: 7,         // RT
   evo: 10,        // L3
   rechoose: 11,   // R3
+  clash: 5,       // RB / R1 (Enter combo standoff QTE when enemy is hit!)
   toggleCam: 12,  // ↑
   reset: 13,      // ↓
   toggleLock: 15, // →
@@ -413,7 +417,8 @@ export class InputManager {
     inp.holdY = this.keyDown.has(b.parry);
     inp.pressB = this.consumeKey(b.dash) || (b.dash === 'KeyO' && this.consumeKey('KeyL'));
     inp.pressLT = this.consumeKey(b.dodge) || (b.dodge === 'Space' && this.consumeKey('ShiftLeft'));
-    inp.pressLB = this.consumeKey(b.switchTarget) || (b.switchTarget === 'Tab' && this.consumeKey('KeyE'));
+    inp.pressLB = this.consumeKey(b.switchTarget);
+    inp.pressRB = this.consumeKey(b.clash);
     inp.pressRT = this.consumeKey(b.ult);
     inp.pressL3 = this.consumeKey(b.evo);
     inp.pressR3 = this.consumeKey(b.rechoose) || (b.rechoose === 'KeyF' && this.consumeKey('KeyV'));
@@ -459,6 +464,7 @@ export class InputManager {
       const yBtn = gp.buttons[gb.parry];
       if (yBtn && (yBtn.pressed || yBtn.value > 0.35)) inp.holdY = true;
       if (pressed(gb.switchTarget)) inp.pressLB = true;
+      if (pressed(gb.clash)) inp.pressRB = true;
       if (pressed(gb.dodge, 0.35)) inp.pressLT = true;
       if (pressed(gb.ult, 0.35)) inp.pressRT = true;
       const rx = Math.abs(gp.axes[2] ?? 0) > deadzone ? gp.axes[2] : 0;

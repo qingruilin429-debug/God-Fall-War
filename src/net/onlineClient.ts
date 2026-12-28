@@ -63,31 +63,35 @@ export class OnlineClient {
   public onReturnLobby?: (state: RoomStateMsg) => void;
   public onRemoteInput?: (slotId: string, tick: number, input: PlayerInput) => void;
 
-  public connect(serverUrl: string, onOpen: () => void): void {
+  public connect(serverUrl: string, onOpen: (sock: WebSocket) => void): void {
     this.disconnect();
     this.status = 'connecting';
     this.errorText = '';
+    let sock: WebSocket;
     try {
-      this.ws = new WebSocket(serverUrl);
+      sock = new WebSocket(serverUrl);
     } catch {
       this.status = 'error';
       this.errorText = '服务器地址无效';
       this.onRoomUpdate?.(null);
       return;
     }
+    this.ws = sock;
 
-    this.ws.onopen = () => {
+    sock.onopen = () => {
+      if (this.ws !== sock) return;
       this.status = 'connected';
-      onOpen();
+      onOpen(sock);
       if (this.syncTimer !== null) window.clearTimeout(this.syncTimer);
       this.syncTimer = window.setTimeout(() => {
-        if (!this.roomState && this.status === 'connected') {
-          this.errorText = '服务端版本过旧未响应，请在终端 Ctrl+C 重启 npm run server！';
+        if (this.ws === sock && !this.roomState && this.status === 'connected') {
+          this.errorText = '已连上服务器但未收到大厅状态，请再点一次「进入大厅」重试';
           this.onRoomUpdate?.(null);
         }
-      }, 3000);
+      }, 6000);
     };
-    this.ws.onmessage = (ev) => {
+    sock.onmessage = (ev) => {
+      if (this.ws !== sock) return;
       let msg: Record<string, unknown>;
       try {
         msg = JSON.parse(String(ev.data)) as Record<string, unknown>;
@@ -126,7 +130,8 @@ export class OnlineClient {
         this.onRoomUpdate?.(this.roomState);
       }
     };
-    this.ws.onerror = () => {
+    sock.onerror = () => {
+      if (this.ws !== sock) return;
       if (this.syncTimer !== null) {
         window.clearTimeout(this.syncTimer);
         this.syncTimer = null;
@@ -135,7 +140,8 @@ export class OnlineClient {
       this.errorText = '无法连接到联机服务器（请确认 npm run server 与 SakuraFrp 已启动）';
       this.onRoomUpdate?.(null);
     };
-    this.ws.onclose = () => {
+    sock.onclose = () => {
+      if (this.ws !== sock) return;
       if (this.syncTimer !== null) {
         window.clearTimeout(this.syncTimer);
         this.syncTimer = null;
@@ -146,8 +152,10 @@ export class OnlineClient {
   }
 
   public enterMain(serverUrl: string, name: string): void {
-    this.connect(serverUrl, () => {
-      this.send({ type: 'enter_main', token: this.playerToken, name });
+    this.connect(serverUrl, (sock) => {
+      if (sock.readyState === WebSocket.OPEN) {
+        sock.send(JSON.stringify({ type: 'enter_main', token: this.playerToken, name }));
+      }
     });
   }
 
@@ -205,8 +213,13 @@ export class OnlineClient {
       this.syncTimer = null;
     }
     if (this.ws) {
-      this.ws.close();
+      const old = this.ws;
       this.ws = null;
+      old.onopen = null;
+      old.onmessage = null;
+      old.onerror = null;
+      old.onclose = null;
+      old.close();
     }
     this.roomState = null;
     this.status = 'offline';

@@ -1,6 +1,8 @@
 import * as THREE from 'three';
 import { ARENA_RADIUS, FORMS, SKILLS } from '../sim/data';
 import type {
+  ClashAnchorSlot,
+  ClashState,
   DeityFamily,
   FighterState,
   FormId,
@@ -10,7 +12,7 @@ import type {
   SimEvent,
   SummonMinion,
 } from '../sim/types';
-import { blendCombatPose, evaluateCombatPose, type CombatPoseOutput } from './combatChoreography';
+import { blendCombatPose, evaluateClashPose, evaluateCombatPose, type CombatPoseOutput } from './combatChoreography';
 import { MechaModelBank, type LoadedMechaInstance } from './glbLoader';
 import { PostFX } from './postfx';
 import { createProceduralTextures, type ProceduralTextures } from './textures';
@@ -220,6 +222,37 @@ export class Scene3D {
   private particleGeo = new THREE.OctahedronGeometry(0.11, 0);
   private shockShellGeo = new THREE.SphereGeometry(0.36, 16, 12);
   private shockShells: { mesh: THREE.Mesh; life: number; maxLife: number; maxScale: number }[] = [];
+  private fxSprites: {
+    sprite: THREE.Sprite;
+    vx: number;
+    vy: number;
+    vz: number;
+    gravity: number;
+    life: number;
+    maxLife: number;
+    startScale: number;
+    endScale: number;
+    startOpacity: number;
+    rotSpeed: number;
+    targetX?: number;
+    targetY?: number;
+    targetZ?: number;
+  }[] = [];
+  private fxDecals: {
+    mesh: THREE.Mesh;
+    life: number;
+    maxLife: number;
+    startScale: number;
+    endScale: number;
+    spinSpeed: number;
+  }[] = [];
+  private fxRibbons: {
+    mesh: THREE.Mesh;
+    life: number;
+    maxLife: number;
+    spinSpeed: number;
+  }[] = [];
+  private decalGeo = new THREE.PlaneGeometry(2.0, 2.0);
   private ringGeo = new THREE.PlaneGeometry(2.05, 2.05);
   private pillarGeo = new THREE.CylinderGeometry(0.85, 1.28, 24, 24, 1, true);
   private slashGeo = new THREE.PlaneGeometry(3.85, 3.85);
@@ -1836,7 +1869,154 @@ export class Scene3D {
   public spawnEvents(events: SimEvent[]): void {
     let projBlastCount = 0;
     for (const ev of events) {
-      if (ev.kind === 'evo_complete') {
+      // === 4 DISTINCT Concrete Elemental Class Combo VFX (Magma / Lightning / Flowing Water / Witch Souls!) ===
+    if (ev.routeId && ev.hitStep !== undefined && ev.targetId) {
+      const step = ev.hitStep;
+      const isFinal = step === 3;
+      const r = ev.routeId;
+      const fakeCaster: FighterState = {
+        id: ev.fighterId ?? '',
+        name: '',
+        team: 0,
+        isPlayerControlled: false,
+        x: ev.x,
+        y: Math.max(0, ev.y - 1.1),
+        z: ev.z,
+        vx: 0,
+        vy: 0,
+        vz: 0,
+        yaw: Math.random() * Math.PI * 2,
+      } as FighterState;
+      if (r === 'alpha') {
+        // 🔥 MAGMA / FIRE: cracked glowing lava fissures + rising curling flame tongues + bouncing molten drops!
+        this.spawnSlashArc(fakeCaster, isFinal ? 0xfef08a : 0xf97316, isFinal ? 2.45 : 1.75, isFinal ? 'FIN_ALPHA' : step === 0 ? 'A2' : 'A1', 'fire', 2, 'alpha');
+        this.spawnGroundDecal(ev.x, 0.05, ev.z, this.tex.magmaCrackTex, isFinal ? 1.8 : 1.1, isFinal ? 3.9 : 2.3, isFinal ? 2.4 : 1.1, 0xffffff, 0.06);
+        const plumes = isFinal ? 12 : 5;
+        for (let k = 0; k < plumes; k++) {
+          const a = (k / plumes) * Math.PI * 2 + Math.random() * 0.5;
+          const rad = isFinal ? Math.random() * 2.2 : Math.random() * 0.85;
+          this.spawnFxSprite(
+            ev.x + Math.cos(a) * rad,
+            Math.max(0.25, ev.y - 0.55) + Math.random() * 0.35,
+            ev.z + Math.sin(a) * rad,
+            this.tex.flamePlumeTex,
+            0xffffff,
+            Math.cos(a) * (isFinal ? 1.8 : 0.7),
+            isFinal ? 3.2 + Math.random() * 2.6 : 1.8 + Math.random() * 1.4,
+            Math.sin(a) * (isFinal ? 1.8 : 0.7),
+            isFinal ? 1.05 : 0.75,
+            isFinal ? 2.65 : 1.55,
+            isFinal ? 0.82 : 0.54,
+            0.95,
+            (Math.random() - 0.5) * 2.0,
+            -1.2,
+          );
+        }
+        // Molten droplets arching outward with gravity
+        const drops = isFinal ? 22 : 10;
+        for (let k = 0; k < drops; k++) {
+          if (this.particles.length >= 240) break;
+          const mat = new THREE.MeshBasicMaterial({ color: Math.random() > 0.35 ? 0xf97316 : 0xfde047, transparent: true, opacity: 1 });
+          const m = new THREE.Mesh(this.particleGeo, mat);
+          m.position.set(ev.x, ev.y, ev.z);
+          m.scale.setScalar(isFinal ? 1.25 : 0.85);
+          this.scene.add(m);
+          const a = Math.random() * Math.PI * 2;
+          const sp = 2.6 + Math.random() * (isFinal ? 6.5 : 3.8);
+          this.particles.push({ mesh: m, vx: Math.cos(a) * sp, vy: 3.4 + Math.random() * 5.2, vz: Math.sin(a) * sp, gravity: 15, life: 0, maxLife: 0.65 + Math.random() * 0.35 });
+        }
+        if (isFinal) {
+          this.spawnPillar(ev.x, ev.z, 0xf97316, 2.2, 0.85);
+          this.fovPunch = 9.0;
+        }
+      } else if (r === 'beta') {
+        // ⚡ LIGHTNING: thick jagged sky-to-body bolts + branching forks + electric floor rune scorch!
+        this.spawnGroundDecal(ev.x, 0.06, ev.z, this.tex.runeCircleTex, isFinal ? 1.2 : 0.8, isFinal ? 3.8 : 2.1, isFinal ? 1.4 : 0.65, 0x38bdf8, 2.8);
+        const bolts = isFinal ? 7 : 3;
+        for (let b = 0; b < bolts; b++) {
+          const ang = (b / bolts) * Math.PI * 2 + Math.random() * 0.45;
+          const rad = isFinal ? 0.5 + Math.random() * 1.9 : 0.25 + Math.random() * 0.85;
+          const sx = ev.x + Math.cos(ang) * rad * 1.5;
+          const sz = ev.z + Math.sin(ang) * rad * 1.5;
+          const ex = ev.x + Math.cos(ang) * 0.32;
+          const ez = ev.z + Math.sin(ang) * 0.32;
+          this.spawnLightningBolt(sx, 14.0, sz, ex, Math.max(0.25, ev.y - 0.3), ez, b % 2 === 0 ? 0xffffff : 0x38bdf8, isFinal ? 0.52 : 0.28);
+          // Secondary fork crackling horizontally along floor!
+          this.spawnLightningBolt(ex, 0.14, ez, ex + Math.cos(ang) * (isFinal ? 3.6 : 1.9), 0.14, ez + Math.sin(ang) * (isFinal ? 3.6 : 1.9), 0x818cf8, isFinal ? 0.42 : 0.22);
+        }
+        this.spawnCrossFlash(ev.x, ev.y, ev.z, 0xe0f2fe, isFinal ? 3.2 : 1.8);
+        this.spawnArmorSparks(ev.x, ev.y, ev.z, 0x7dd3fc, isFinal ? 26 : 14, 1.45);
+        if (isFinal) {
+          this.spawnPillar(ev.x, ev.z, 0x38bdf8, 2.5, 0.85);
+          this.fovPunch = 10.0;
+        }
+      } else if (r === 'gamma') {
+        // 💧 FLOWING WATER: sweeping 3D curved translucent spiral water ribbons + frothy splashes + liquid ripples!
+        this.spawnSlashArc(fakeCaster, isFinal ? 0xe0f2fe : 0x06b6d4, isFinal ? 2.4 : 1.85, isFinal ? 'FIN_GAMMA' : 'A1', 'water', 2, 'gamma');
+        this.spawnGroundDecal(ev.x, 0.05, ev.z, this.tex.waterRippleTex, 0.85, isFinal ? 4.4 : 2.7, isFinal ? 1.55 : 0.9, 0xecfeff, isFinal ? 2.4 : 1.6);
+        this.spawnWaterStream(ev.x, ev.y - 0.4, ev.z, isFinal ? 2.15 : 1.45, isFinal ? 2.1 : 1.35, isFinal ? 0.78 : 0.56);
+        if (isFinal) this.spawnWaterStream(ev.x, ev.y - 0.1, ev.z, 2.8, 1.85, 0.86);
+        const splashes = isFinal ? 11 : 6;
+        for (let k = 0; k < splashes; k++) {
+          const a = (k / splashes) * Math.PI * 2 + Math.random() * 0.4;
+          this.spawnFxSprite(
+            ev.x + Math.cos(a) * 0.45,
+            ev.y - 0.15 + Math.random() * 0.4,
+            ev.z + Math.sin(a) * 0.45,
+            this.tex.waterSplashTex,
+            0xffffff,
+            Math.cos(a) * (isFinal ? 3.8 : 2.2),
+            isFinal ? 2.6 + Math.random() * 2.2 : 1.5 + Math.random() * 1.4,
+            Math.sin(a) * (isFinal ? 3.8 : 2.2),
+            isFinal ? 0.95 : 0.65,
+            isFinal ? 2.3 : 1.4,
+            isFinal ? 0.72 : 0.48,
+            0.92,
+            (Math.random() - 0.5) * 3.0,
+            6.5,
+          );
+        }
+        if (isFinal) this.fovPunch = 8.5;
+      } else {
+        // 👻 WITCH SOULS: ornate spinning floor seal + CONCRETE hooded ghost wisps homing INWARD + scythe reap!
+        if (step === 0) {
+          this.spawnGroundDecal(ev.x, 0.06, ev.z, this.tex.runeCircleTex, 1.1, 3.6, 2.5, 0xc084fc, 1.8);
+          this.spawnPillar(ev.x, ev.z, 0x9333ea, 1.9, 0.8);
+          for (let w = 0; w < 4; w++) {
+            const a = (w / 4) * Math.PI * 2;
+            this.spawnFxSprite(ev.x + Math.cos(a) * 1.6, 0.45, ev.z + Math.sin(a) * 1.6, this.tex.soulWispTex, 0xffffff, Math.cos(a) * 0.4, 2.1, Math.sin(a) * 0.4, 0.72, 1.25, 1.15, 0.95, 0, -0.4);
+          }
+        } else if (step === 1 || step === 2) {
+          // Spawn concrete hooded Witch Soul ghosts physically spiraling INWARD crashing into the floating victim!
+          const wisps = step === 1 ? 4 : 6;
+          for (let k = 0; k < wisps; k++) {
+            const a = (k / wisps) * Math.PI * 2 + step * 0.55;
+            const ox = ev.x + Math.cos(a) * 3.2;
+            const oy = ev.y + Math.sin(a * 2) * 0.75 + 0.3;
+            const oz = ev.z + Math.sin(a) * 3.2;
+            this.spawnFxSprite(ox, oy, oz, this.tex.soulWispTex, 0xffffff, 0, 0, 0, 0.95, 1.28, 0.52, 0.96, 0, 0, ev.x, ev.y, ev.z);
+          }
+        } else {
+          // Giant X-cross purple-white scythe reap + bursting spectral mist!
+          this.spawnSlashArc(fakeCaster, 0xf5d0fe, 2.8, 'FIN_DELTA', 'witch', 2, 'delta');
+          fakeCaster.yaw += Math.PI * 0.52;
+          this.spawnSlashArc(fakeCaster, 0xa855f7, 2.5, 'A2', 'witch', 2, 'delta');
+          for (let w = 0; w < 8; w++) {
+            const a = (w / 8) * Math.PI * 2;
+            this.spawnFxSprite(ev.x, ev.y, ev.z, this.tex.soulWispTex, 0xffffff, Math.cos(a) * 3.4, 1.8 + Math.random() * 1.8, Math.sin(a) * 3.4, 0.85, 1.65, 0.95, 0.92, (Math.random() - 0.5) * 1.8, -0.5);
+          }
+          this.spawnPillar(ev.x, ev.z, 0x9333ea, 2.5, 0.9);
+          this.fovPunch = 10.0;
+        }
+      }
+      this.flashLight.color.setHex(ev.colorHex);
+      this.flashLight.position.set(ev.x, ev.y + 0.5, ev.z);
+      this.flashLightIntensity = Math.max(this.flashLightIntensity, isFinal ? 22 : 13);
+      this.postfx.pulseBloom(isFinal ? 1.15 : 0.65);
+      continue;
+    }
+
+    if (ev.kind === 'evo_complete') {
         this.spawnPillar(ev.x, ev.z, ev.colorHex, 2.4, 1.0);
         this.spawnRing(ev.x, 0.16, ev.z, ev.colorHex, 12.0, 0);
         this.spawnRing(ev.x, 0.68, ev.z, 0xffffff, 9.6, 0.08);
@@ -1887,6 +2067,60 @@ export class Scene3D {
         this.flashLight.color.setHex(ev.colorHex);
         this.flashLight.position.set(ev.x, 4, ev.z);
         this.flashLightIntensity = 9;
+        continue;
+      }
+
+      if (ev.kind === 'clash_start') {
+        this.spawnShockShell(ev.x, 1.4, ev.z, 0xfde047, 5.2, 0.28);
+        this.spawnRing(ev.x, 0.16, ev.z, 0xfde047, 8.8, 0);
+        this.spawnCrossFlash(ev.x, 1.6, ev.z, 0xfde047, 2.8);
+        this.spawnBurst(ev.x, 1.5, ev.z, 0xfde047, 30, 1.9);
+        this.flashLight.color.setHex(0xfde047);
+        this.flashLight.position.set(ev.x, 3.0, ev.z);
+        this.flashLightIntensity = 18;
+        this.fovPunch = -6.0;
+        this.postfx.pulseBloom(0.95);
+        continue;
+      }
+
+      if (ev.kind === 'clash_shatter') {
+        this.spawnCrossFlash(ev.x, ev.y, ev.z, ev.colorHex, 2.2);
+        this.spawnShockShell(ev.x, ev.y, ev.z, ev.colorHex, 3.0, 0.2);
+        this.spawnArmorSparks(ev.x, ev.y, ev.z, 0xffffff, 18, 1.55);
+        this.spawnBurst(ev.x, ev.y, ev.z, ev.colorHex, 18, 1.5);
+        this.flashLight.color.setHex(ev.colorHex);
+        this.flashLight.position.set(ev.x, ev.y + 0.5, ev.z);
+        this.flashLightIntensity = 14;
+        this.postfx.pulseBloom(0.75);
+        continue;
+      }
+
+      if (ev.kind === 'clash_win') {
+        this.spawnPillar(ev.x, ev.z, ev.colorHex, 2.4, 1.1);
+        this.spawnShockShell(ev.x, 1.5, ev.z, ev.colorHex, 5.8, 0.28);
+        this.spawnCrossFlash(ev.x, 1.6, ev.z, 0xffffff, 3.2);
+        this.spawnBurst(ev.x, 1.6, ev.z, ev.colorHex, 44, 2.2);
+        this.flashLight.color.setHex(ev.colorHex);
+        this.flashLight.position.set(ev.x, 4.0, ev.z);
+        this.flashLightIntensity = 22;
+        this.fovPunch = 9.0;
+        this.postfx.pulseBloom(1.2);
+        continue;
+      }
+
+      if (ev.kind === 'clash_escape') {
+        this.spawnRing(ev.x, 0.4, ev.z, 0x38bdf8, 8.2, 0);
+        this.spawnShockShell(ev.x, 1.4, ev.z, 0x38bdf8, 4.6, 0.24);
+        this.spawnBurst(ev.x, 1.4, ev.z, 0xe0f2fe, 30, 1.9);
+        this.flashLight.color.setHex(0x38bdf8);
+        this.flashLight.position.set(ev.x, 2.8, ev.z);
+        this.flashLightIntensity = 14;
+        continue;
+      }
+
+      if (ev.kind === 'clash_timeout') {
+        this.spawnRing(ev.x, 0.25, ev.z, 0x94a3b8, 6.2, 0);
+        this.spawnBurst(ev.x, 1.3, ev.z, 0xcbd5e1, 16, 1.2);
         continue;
       }
 
@@ -2277,6 +2511,118 @@ export class Scene3D {
   }
 
   /** Fast expanding spherical plasma explosion shell right at the contact point (snaps away cleanly!). */
+  private spawnFxSprite(
+    x: number,
+    y: number,
+    z: number,
+    map: THREE.CanvasTexture,
+    colorHex: number,
+    vx: number,
+    vy: number,
+    vz: number,
+    startScale: number,
+    endScale: number,
+    maxLife: number,
+    startOpacity = 0.95,
+    rotSpeed = 0,
+    gravity = 0,
+    targetX?: number,
+    targetY?: number,
+    targetZ?: number,
+  ): void {
+    if (this.fxSprites.length >= 90) return;
+    const mat = new THREE.SpriteMaterial({
+      map,
+      color: colorHex,
+      transparent: true,
+      opacity: startOpacity,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const sprite = new THREE.Sprite(mat);
+    sprite.position.set(x, y, z);
+    sprite.scale.setScalar(startScale);
+    this.scene.add(sprite);
+    this.fxSprites.push({
+      sprite,
+      vx,
+      vy,
+      vz,
+      gravity,
+      life: 0,
+      maxLife,
+      startScale,
+      endScale,
+      startOpacity,
+      rotSpeed,
+      targetX,
+      targetY,
+      targetZ,
+    });
+  }
+
+  private spawnGroundDecal(
+    x: number,
+    y: number,
+    z: number,
+    map: THREE.CanvasTexture,
+    startScale: number,
+    endScale: number,
+    maxLife: number,
+    colorHex = 0xffffff,
+    spinSpeed = 0,
+  ): void {
+    if (this.fxDecals.length >= 16) return;
+    const mat = new THREE.MeshBasicMaterial({
+      map,
+      color: colorHex,
+      transparent: true,
+      opacity: 0.95,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+      side: THREE.DoubleSide,
+    });
+    const mesh = new THREE.Mesh(this.decalGeo, mat);
+    mesh.rotation.x = -Math.PI / 2;
+    mesh.position.set(x, y, z);
+    mesh.scale.setScalar(startScale);
+    this.scene.add(mesh);
+    this.fxDecals.push({ mesh, life: 0, maxLife, startScale, endScale, spinSpeed });
+  }
+
+  private spawnWaterStream(
+    cx: number,
+    cy: number,
+    cz: number,
+    radius: number,
+    height: number,
+    maxLife: number,
+  ): void {
+    if (this.fxRibbons.length >= 10) return;
+    const pts: THREE.Vector3[] = [];
+    const segs = 18;
+    const phase = Math.random() * Math.PI * 2;
+    for (let i = 0; i <= segs; i++) {
+      const t = i / segs;
+      const a = phase + t * Math.PI * 2.25;
+      const r = radius * (0.72 + Math.sin(t * Math.PI) * 0.42);
+      pts.push(new THREE.Vector3(Math.cos(a) * r, t * height, Math.sin(a) * r));
+    }
+    const curve = new THREE.CatmullRomCurve3(pts);
+    const geo = new THREE.TubeGeometry(curve, 24, 0.14, 7, false);
+    const mat = new THREE.MeshBasicMaterial({
+      color: 0x38e0f8,
+      transparent: true,
+      opacity: 0.78,
+      blending: THREE.AdditiveBlending,
+      depthWrite: false,
+    });
+    const mesh = new THREE.Mesh(geo, mat);
+    mesh.position.set(cx, cy, cz);
+    this.scene.add(mesh);
+    this.fxRibbons.push({ mesh, life: 0, maxLife, spinSpeed: 7.5 });
+  }
+
   private spawnShockShell(x: number, y: number, z: number, colorHex: number, maxScale: number, maxLife: number): void {
     if (this.shockShells.length >= 14) return;
     const mat = new THREE.MeshBasicMaterial({
@@ -2862,6 +3208,32 @@ export class Scene3D {
     };
   }
 
+  public getClashAnchors(fighterId: string): Record<ClashAnchorSlot, { x: number; y: number; z: number }> | null {
+    const rig = this.rigs.get(fighterId);
+    if (!rig) return null;
+    rig.root.updateMatrixWorld(true);
+    const localToW = (obj: THREE.Object3D, lx: number, ly: number, lz: number) => {
+      const v = new THREE.Vector3(lx, ly, lz).applyMatrix4(obj.matrixWorld);
+      return { x: v.x, y: v.y, z: v.z };
+    };
+    const hb = this.modelHitboxes.get(fighterId);
+    const hilt = hb ? { x: hb.gx, y: hb.gy, z: hb.gz } : localToW(rig.customWeaponMount, 0, 0, 0);
+    const bladeTip = hb
+      ? { x: (hb.gx + hb.tx) * 0.52, y: (hb.gy + hb.ty) * 0.52, z: (hb.gz + hb.tz) * 0.52 }
+      : localToW(rig.customWeaponMount, 0, 0, rig.weaponTipLocalZ * 0.72);
+    const isKneel = Boolean(rig.lastPose && rig.lastPose.bodyPosY < -0.25);
+    // Anchor body points relative to rig.root (ground y=0!) so ground-snap offsets NEVER drag weak points down to the knees!
+    // NOTE: in rig.root local space (+Z forward, +Y up), +X is character's LEFT and -X is RIGHT!
+    return {
+      hilt,
+      blade_tip: bladeTip,
+      eye: localToW(rig.root, 0, isKneel ? 1.5 : 1.82, 0.14),
+      chest: localToW(rig.root, 0, isKneel ? 1.14 : 1.34, 0.28),
+      hand_l: localToW(rig.root, 0.42, isKneel ? 1.66 : 1.36, 0.28),
+      hand_r: hilt,
+    };
+  }
+
   public projectToScreen(x: number, y: number, z: number): { x: number; y: number; visible: boolean } {
     const v = new THREE.Vector3(x, y, z).project(this.camera);
     return {
@@ -2938,10 +3310,12 @@ export class Scene3D {
       family?: 'fire' | 'thunder' | 'water' | 'witch';
     },
     lockOnEnabled = true,
+    clash: ClashState | null = null,
   ): void {
     const isCinematic = Boolean(cinematic?.active && cinematic.fighterId);
-    // Ultra-slow-motion (8%) for world/opponents during close-up cinematic so frames stay silky continuous!
-    const worldDt = isCinematic ? dt * 0.08 : dt;
+    const isClashIntro = clash?.phase === 'intro';
+    // Ultra-slow-motion (8%) for world/opponents during close-up cinematic or RB clash intro!
+    const worldDt = isCinematic || isClashIntro ? dt * 0.08 : dt;
     this.clock += worldDt;
 
     // Animate orbital arena architecture!
@@ -2963,7 +3337,7 @@ export class Scene3D {
     } else {
       this.flashLight.intensity = 0;
     }
-    if (this.fovPunch > 0.05) {
+    if (Math.abs(this.fovPunch) > 0.05) {
       this.fovPunch *= Math.pow(0.04, dt);
       this.camera.fov = this.baseFov + this.fovPunch;
       this.camera.updateProjectionMatrix();
@@ -3000,6 +3374,11 @@ export class Scene3D {
         rig = this.createRig(f);
         this.rigs.set(f.id, rig);
       }
+
+      // TRUE First-Person Duel View: hide ONLY the local viewer's own mech during 'duel' phase so NOTHING blocks the opponent!
+      const hideLocalForFpv =
+        Boolean(clash && clash.phase === 'duel' && player && f.id === player.id);
+      rig.root.visible = !hideLocalForFpv;
 
       // Steam Annihilation Blind Mist (victim sees heavy 3-body-length fog; attacker sees light mist around victim!)
       if ((f.blindFrames ?? 0) > 0 && Math.random() < 0.45) {
@@ -3323,17 +3702,105 @@ export class Scene3D {
       if (f.state === 'attack' && f.activeSkill) {
         rig.lastAttackSkill = f.activeSkill;
       }
-      const targetPose = evaluateCombatPose(
-        f,
-        form.family,
-        form.tier,
-        this.clock,
-        isCinematic && f.id === cinematic?.fighterId ? cinematic.progress : undefined,
-        rig.lastAttackSkill,
-      );
+      // Mutual immobilize VFX during RB Clash standoff!
+      if (f.clashLocked && clash && (clash.phase === 'intro' || clash.phase === 'duel') && Math.random() < 0.48) {
+        const a = this.clock * 5.2 + Math.random() * Math.PI * 2;
+        const r = 0.72 + Math.sin(this.clock * 8) * 0.08;
+        const col = f.clashRole === 'attacker' ? 0xfde047 : 0x38bdf8;
+        this.spawnBurst(f.x + Math.cos(a) * r, f.y + 0.18 + Math.random() * 1.45, f.z + Math.sin(a) * r, col, 1, 0.65);
+      }
+      // Concrete organic elemental ambient VFX during combo_exec (NOT bare dots!)
+      if (clash?.phase === 'combo_exec' && f.id === clash.defenderId && clash.selectedRoute) {
+        const r = clash.selectedRoute;
+        if (r === 'alpha' && Math.random() < 0.34) {
+          this.spawnFxSprite(
+            f.x + (Math.random() - 0.5) * 1.4,
+            Math.max(0.15, f.y + Math.random() * 1.1),
+            f.z + (Math.random() - 0.5) * 1.4,
+            this.tex.flamePlumeTex,
+            0xffffff,
+            (Math.random() - 0.5) * 0.6,
+            1.6 + Math.random() * 1.4,
+            (Math.random() - 0.5) * 0.6,
+            0.55,
+            1.35,
+            0.42,
+            0.78,
+            (Math.random() - 0.5) * 2.0,
+            -0.8,
+          );
+        } else if (r === 'beta' && Math.random() < 0.28) {
+          this.spawnLightningBolt(
+            f.x + (Math.random() - 0.5) * 1.8,
+            f.y + 0.3 + Math.random() * 1.8,
+            f.z + (Math.random() - 0.5) * 1.8,
+            f.x + (Math.random() - 0.5) * 0.7,
+            f.y + 0.5 + Math.random() * 1.0,
+            f.z + (Math.random() - 0.5) * 0.7,
+            Math.random() > 0.4 ? 0xffffff : 0x38bdf8,
+            0.16,
+          );
+        } else if (r === 'gamma' && Math.random() < 0.3) {
+          this.spawnFxSprite(
+            f.x + (Math.random() - 0.5) * 1.4,
+            f.y + 0.3 + Math.random() * 1.0,
+            f.z + (Math.random() - 0.5) * 1.4,
+            this.tex.waterSplashTex,
+            0xffffff,
+            (Math.random() - 0.5) * 1.4,
+            0.9 + Math.random() * 1.0,
+            (Math.random() - 0.5) * 1.4,
+            0.48,
+            1.2,
+            0.38,
+            0.75,
+            (Math.random() - 0.5) * 2.4,
+            4.2,
+          );
+        } else if (r === 'delta' && Math.random() < 0.28) {
+          const a = Math.random() * Math.PI * 2;
+          this.spawnFxSprite(
+            f.x + Math.cos(a) * 1.5,
+            f.y + 0.4 + Math.random() * 1.2,
+            f.z + Math.sin(a) * 1.5,
+            this.tex.soulWispTex,
+            0xffffff,
+            -Math.sin(a) * 1.1,
+            0.85,
+            Math.cos(a) * 1.1,
+            0.55,
+            0.95,
+            0.55,
+            0.82,
+            0,
+            -0.3,
+          );
+        }
+      }
+
+      const targetPose =
+        clash && f.clashRole
+          ? evaluateClashPose(
+              f.clashRole,
+              clash.phase,
+              clash.selectedRoute,
+              1 - clash.timer / Math.max(1, clash.maxTimer),
+              this.clock,
+              form.family,
+            )
+          : evaluateCombatPose(
+              f,
+              form.family,
+              form.tier,
+              this.clock,
+              isCinematic && f.id === cinematic?.fighterId ? cinematic.progress : undefined,
+              rig.lastAttackSkill,
+            );
 
       let blendSpeed = 8.5;
-      if (f.state === 'move') {
+      if (clash && f.clashRole) {
+        blendSpeed = clash.phase === 'combo_exec' ? (clash.selectedRoute === 'beta' ? 20 : 14.5) : 13.5;
+      } else if (f.state === 'move') {
         blendSpeed = 12.5; // crisp full-range knee flex & stride without sluggish damping!
       } else if (f.state === 'transform' || f.state === 'wakeup') {
         blendSpeed = 16;
@@ -3398,7 +3865,12 @@ export class Scene3D {
         for (const ap of rig.customWeapon.animatedParts) {
           ap.rotation.z += actorDt * (form.tier === 2 ? 5.2 : 3.6);
         }
-        if (isZeusStatuePose) {
+        if (f.clashRole === 'defender' && clash && (clash.phase === 'intro' || clash.phase === 'duel')) {
+          // Keep sword hilt 100% LOCKED inside live right-hand socket (raised high overhead!)
+          // Orient blade across the top of the head guarding desperately against the descending cleave!
+          const quiver = Math.sin(this.clock * 38) * 0.032;
+          rig.customWeaponMount.rotation.set(-0.24 + quiver, 1.42, 0.22);
+        } else if (isZeusStatuePose) {
           // Plant the Thunder sword vertically straight into the earth right in front of Zeus, hands atop the hilt!
           rig.customWeaponMount.position.set(0, 1.12, 0.56);
           rig.customWeaponMount.rotation.set(Math.PI * 0.5, 0, 0);
@@ -3890,7 +4362,90 @@ export class Scene3D {
     }
 
     const cineFighter = isCinematic ? fighters.find((x) => x.id === cinematic?.fighterId) : undefined;
-    if (cineFighter && cinematic) {
+    const clashAtk = clash ? fighters.find((x) => x.id === clash.attackerId) : undefined;
+    const clashDef = clash ? fighters.find((x) => x.id === clash.defenderId) : undefined;
+    if (clash && clashAtk && clashDef) {
+      const mx = (clashAtk.x + clashDef.x) * 0.5;
+      const mz = (clashAtk.z + clashDef.z) * 0.5;
+      const dx = clashDef.x - clashAtk.x;
+      const dz = clashDef.z - clashAtk.z;
+      const d = Math.hypot(dx, dz) || 1;
+      const fx = dx / d;
+      const fz = dz / d;
+      const rx = -fz;
+      const rz = fx;
+      const p = 1 - clash.timer / Math.max(1, clash.maxTimer);
+
+      if (clash.phase === 'intro') {
+        // Tight dramatic slow-mo side-front close-up of attacker poised to slash diagonally!
+        const desiredPos = new THREE.Vector3(
+          mx + rx * 3.15 - fx * 0.45,
+          1.55 + (1 - p) * 0.18,
+          mz + rz * 3.15 - fz * 0.45,
+        );
+        const desiredLook = new THREE.Vector3(mx, 1.38, mz);
+        this.camPos.lerp(desiredPos, 1 - Math.exp(-16 * dt));
+        this.camLook.lerp(desiredLook, 1 - Math.exp(-18 * dt));
+      } else if (clash.phase === 'duel') {
+        // High-impact tight 45° Diagonal Wide-Lens Duel Cameras (mech fills frame, strong 近大远小, full steel blade!):
+        const localIsDefender = player?.id === clashDef.id;
+        this.fovPunch = 14.0;
+        if (localIsDefender) {
+          const desiredPos = new THREE.Vector3(
+            clashAtk.x + fx * 1.18 - rx * 0.85,
+            0.62,
+            clashAtk.z + fz * 1.18 - rz * 0.85,
+          );
+          const desiredLook = new THREE.Vector3(clashAtk.x, 1.66, clashAtk.z);
+          this.camPos.lerp(desiredPos, 1 - Math.exp(-18 * dt));
+          this.camLook.lerp(desiredLook, 1 - Math.exp(-20 * dt));
+        } else {
+          const desiredPos = new THREE.Vector3(
+            clashDef.x - fx * 1.18 + rx * 0.85,
+            2.38,
+            clashDef.z - fz * 1.18 + rz * 0.85,
+          );
+          const desiredLook = new THREE.Vector3(clashDef.x, 1.34, clashDef.z);
+          this.camPos.lerp(desiredPos, 1 - Math.exp(-18 * dt));
+          this.camLook.lerp(desiredLook, 1 - Math.exp(-20 * dt));
+        }
+      } else {
+        // 4 DISTINCT Dynamic Cameras matching each class combo animation!
+        const r = clash.selectedRoute ?? 'alpha';
+        const baseAng = Math.atan2(dx, dz);
+        let desiredPos: THREE.Vector3;
+        let desiredLook: THREE.Vector3;
+        if (r === 'alpha') {
+          // FIRE: heroic low-angle tilt up on uppercut -> soaring dive -> crater wide!
+          const angle = baseAng + 1.35 - p * 0.55;
+          const rad = p < 0.7 ? 4.4 : 4.4 + ((p - 0.7) / 0.3) * 1.8;
+          desiredPos = new THREE.Vector3(mx + Math.sin(angle) * rad, p < 0.65 ? 1.15 + p * 1.2 : 2.35, mz + Math.cos(angle) * rad);
+          desiredLook = new THREE.Vector3(clashDef.x, clashDef.y + 1.15, clashDef.z);
+        } else if (r === 'beta') {
+          // THUNDER: snappy wide-side whip framing triangle blink lines & towering sky bolts!
+          const snapSide = p < 0.38 ? -1.15 : p < 0.6 ? 1.15 : p < 0.78 ? 0.35 : -0.85;
+          const angle = baseAng + snapSide;
+          const rad = p > 0.75 ? 5.6 : 4.6;
+          desiredPos = new THREE.Vector3(mx + Math.sin(angle) * rad, p > 0.75 ? 2.4 : 1.75, mz + Math.cos(angle) * rad);
+          desiredLook = new THREE.Vector3(clashDef.x, clashDef.y + 1.25, clashDef.z);
+        } else if (r === 'gamma') {
+          // WATER: silky continuous 360° orbital follow -> reverse rear angle for back-kick!
+          const angle = baseAng + 0.6 + p * Math.PI * 1.35;
+          const rad = 4.1;
+          desiredPos = new THREE.Vector3(mx + Math.sin(angle) * rad, 1.55 + Math.sin(p * Math.PI) * 0.6, mz + Math.cos(angle) * rad);
+          desiredLook = new THREE.Vector3(clashDef.x * 0.65 + clashAtk.x * 0.35, 1.2, clashDef.z * 0.65 + clashAtk.z * 0.35);
+        } else {
+          // WITCH: eerie low-to-high occult framing showing floor seal, levitating victim & scythe reap!
+          const angle = baseAng + 0.95 + p * 0.85;
+          const rad = p > 0.68 ? 3.85 : 5.25;
+          desiredPos = new THREE.Vector3(mx + Math.sin(angle) * rad, p > 0.68 ? 1.95 : 1.15, mz + Math.cos(angle) * rad);
+          desiredLook = new THREE.Vector3(clashDef.x, Math.max(1.2, clashDef.y + 0.9), clashDef.z);
+        }
+        this.camPos.lerp(desiredPos, 1 - Math.exp(-7.5 * dt));
+        this.camLook.lerp(desiredLook, 1 - Math.exp(-10 * dt));
+      }
+      this.camAnchorInit = false;
+    } else if (cineFighter && cinematic) {
       const p = cinematic.progress; // 0..1 over ~2.0s
       const fam = cinematic.family ?? 'fire';
       // Hide old god-ghost completely! Transform cinematic is now pure MECHA ARMOR ASSEMBLY!
@@ -4106,6 +4661,67 @@ export class Scene3D {
       const ease = 1 - Math.pow(1 - t, 3);
       sh.mesh.scale.setScalar(0.18 + sh.maxScale * ease);
       (sh.mesh.material as THREE.MeshBasicMaterial).opacity = 0.62 * Math.pow(1 - t, 1.8);
+    }
+
+    for (let i = this.fxSprites.length - 1; i >= 0; i--) {
+      const sp = this.fxSprites[i];
+      sp.life += dt;
+      if (sp.life >= sp.maxLife) {
+        this.scene.remove(sp.sprite);
+        (sp.sprite.material as THREE.Material).dispose();
+        this.fxSprites.splice(i, 1);
+        continue;
+      }
+      const t = sp.life / sp.maxLife;
+      const mat = sp.sprite.material as THREE.SpriteMaterial;
+      if (sp.targetX !== undefined && sp.targetY !== undefined && sp.targetZ !== undefined) {
+        // Spiraling homing soul wisp curve into floating victim!
+        const pull = dt * (4.5 + t * 8.0);
+        sp.sprite.position.x += (sp.targetX - sp.sprite.position.x) * Math.min(1, pull);
+        sp.sprite.position.y += (sp.targetY - sp.sprite.position.y) * Math.min(1, pull);
+        sp.sprite.position.z += (sp.targetZ - sp.sprite.position.z) * Math.min(1, pull);
+      } else {
+        sp.vy -= sp.gravity * dt;
+        sp.sprite.position.x += sp.vx * dt;
+        sp.sprite.position.y += sp.vy * dt;
+        sp.sprite.position.z += sp.vz * dt;
+      }
+      const s = sp.startScale + (sp.endScale - sp.startScale) * t;
+      sp.sprite.scale.setScalar(s);
+      mat.rotation += sp.rotSpeed * dt;
+      mat.opacity = sp.startOpacity * Math.pow(1 - t, 1.35);
+    }
+
+    for (let i = this.fxDecals.length - 1; i >= 0; i--) {
+      const dc = this.fxDecals[i];
+      dc.life += dt;
+      if (dc.life >= dc.maxLife) {
+        this.scene.remove(dc.mesh);
+        (dc.mesh.material as THREE.Material).dispose();
+        this.fxDecals.splice(i, 1);
+        continue;
+      }
+      const t = dc.life / dc.maxLife;
+      const ease = 1 - Math.pow(1 - t, 3);
+      dc.mesh.scale.setScalar(dc.startScale + (dc.endScale - dc.startScale) * ease);
+      dc.mesh.rotation.z += dc.spinSpeed * dt;
+      (dc.mesh.material as THREE.MeshBasicMaterial).opacity = t < 0.15 ? t / 0.15 : Math.pow(1 - (t - 0.15) / 0.85, 1.4);
+    }
+
+    for (let i = this.fxRibbons.length - 1; i >= 0; i--) {
+      const rb = this.fxRibbons[i];
+      rb.life += dt;
+      if (rb.life >= rb.maxLife) {
+        this.scene.remove(rb.mesh);
+        rb.mesh.geometry.dispose();
+        (rb.mesh.material as THREE.Material).dispose();
+        this.fxRibbons.splice(i, 1);
+        continue;
+      }
+      const t = rb.life / rb.maxLife;
+      rb.mesh.rotation.y += rb.spinSpeed * dt;
+      rb.mesh.scale.setScalar(0.82 + t * 0.48);
+      (rb.mesh.material as THREE.MeshBasicMaterial).opacity = 0.82 * (1 - t);
     }
 
     // Stream vertical energy pillar streaks upward seamlessly

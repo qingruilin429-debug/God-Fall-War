@@ -8,8 +8,8 @@ import {
   type KeyBindings,
 } from '../input/controller';
 import type { LobbySlot, RoomStateMsg } from '../net/onlineClient';
-import { COMBO_ROUTES, EVO_SEGMENTS_REQUIRED, FORMS } from '../sim/data';
-import type { AiDifficulty, FighterState, FormId, GameMode, QtePrompt, SimEvent } from '../sim/types';
+import { CLASH_ROUTES, COMBO_ROUTES, EVO_SEGMENTS_REQUIRED, FORMS } from '../sim/data';
+import type { AiDifficulty, ClashAnchorSlot, ClashState, FighterState, FormId, GameMode, QtePrompt, SimEvent } from '../sim/types';
 
 interface FloatingText {
   x: number;
@@ -72,6 +72,7 @@ const GP_ACTION_LABELS: { action: GamepadAction; label: string }[] = [
   { action: 'ult', label: '大招' },
   { action: 'evo', label: '变身进化' },
   { action: 'rechoose', label: '重选职业' },
+  { action: 'clash', label: '连招待读 (RB)' },
   { action: 'switchTarget', label: '切换目标' },
   { action: 'toggleLock', label: '开关锁敌' },
   { action: 'toggleCam', label: '自由视角' },
@@ -91,6 +92,7 @@ const KEY_ACTION_LABELS: { action: KeyAction; label: string }[] = [
   { action: 'ult', label: '大招 (RT)' },
   { action: 'evo', label: '变身进化 (L3)' },
   { action: 'rechoose', label: '重选职业 (R3)' },
+  { action: 'clash', label: '连招待读 (RB)' },
   { action: 'switchTarget', label: '切换目标 (LB)' },
   { action: 'toggleLock', label: '开关锁敌 (→)' },
   { action: 'toggleCam', label: '自由视角 (↑)' },
@@ -127,6 +129,7 @@ export class Hud {
   private mode1Btn: HTMLButtonElement;
   private mode2Btn: HTMLButtonElement;
   private qteLayer: HTMLElement;
+  private clashLayer: HTMLElement;
   private bannerStack: HTMLElement;
   private bottomLeft: HTMLElement;
   private routeDrawer: HTMLElement;
@@ -188,6 +191,10 @@ export class Hud {
   private floats: FloatingText[] = [];
   private announcements: Announcement[] = [];
   private guideOpen = false;
+  private menuOpen = false;
+  private topbarEl!: HTMLElement;
+  private centerMenuBtn!: HTMLButtonElement;
+  private centerMenuDrawer!: HTMLElement;
   private muted = false;
   private lastWinnerTeam: -1 | 0 | 1 = -1;
   private cdShakeTimers: Record<string, number> = {};
@@ -207,26 +214,37 @@ export class Hud {
       <div class="topbar">
         <div class="team-col left"></div>
         <div class="center-ctrl">
-          <div class="mode-btns">
+          <div class="mode-btns compact-bar">
             <button class="btn" data-action="lobby" title="打开开始大厅 / 选队 / 添加人机 / 跨地联机">大厅</button>
-            <button class="btn" data-action="mt" title="木桩靶子不会攻击或打断，安心练习连招与神明进化">练习场(靶子)</button>
-            <button class="btn" data-action="m1">1v1 决斗</button>
-            <button class="btn" data-action="m2">2v2 神明混战</button>
-            <button class="btn" data-action="res" title="测试用：立刻拉满你的共鸣值，按 L3/F 体验分段 QTE 进化">满共鸣</button>
-            <button class="btn" data-action="form" title="测试用：一键轮换预览 素体 / 火 / 雷 / 水 / 巫 一二阶武器与被动">换神预览</button>
-            <button class="btn" data-action="cam" title="方向键↑ / 键C：切换锁定视角与自由360°环绕视角">视角:锁定</button>
-            <button class="btn" data-action="diff" title="切换机器人难度：新手（练习）/ 中等（复制体标准）/ 困难（原满强度）">AI:新手</button>
-            <button class="btn" data-action="mute" title="开关打击音效">音效开</button>
-            <button class="btn" data-action="keys" title="自定义键盘按键映射">按键</button>
+            <button class="btn" data-action="menu" title="模式 / 按键 / 视角 / 音效 / 测试工具">菜单 ▾</button>
             <button class="btn" data-action="rst">重开</button>
           </div>
-          <div class="gp-pill">未检测到手柄 · 临时键盘 WASD / J / U I O / 空格 / Tab / E / F</div>
+          <div class="top-menu-drawer" style="display:none">
+            <div class="menu-row">
+              <button class="btn" data-action="mt" title="木桩靶子不会攻击或打断，安心练习连招与神明进化">练习场</button>
+              <button class="btn" data-action="m1">1v1</button>
+              <button class="btn" data-action="m2">2v2</button>
+            </div>
+            <div class="menu-row">
+              <button class="btn" data-action="cam" title="方向键↑ / 键C：切换锁定视角与自由360°环绕视角">视角:锁定</button>
+              <button class="btn" data-action="diff" title="切换机器人难度">AI:新手</button>
+              <button class="btn" data-action="mute" title="开关打击音效">音效开</button>
+              <button class="btn" data-action="keys" title="自定义键盘/手柄按键">按键</button>
+            </div>
+            <div class="menu-row">
+              <button class="btn" data-action="res" title="测试用：立刻拉满你的共鸣值">满共鸣</button>
+              <button class="btn" data-action="form" title="测试用：一键轮换预览各神明形态">换神预览</button>
+            </div>
+            <div class="gp-pill" style="margin-top:4px;text-align:center"></div>
+          </div>
         </div>
         <div class="team-col right"></div>
       </div>
-      <div class="banner-stack"></div>
+      <div class="banner-stack" style="display:none"></div>
       <div class="qte-overlay"></div>
       <div class="bottom-left"></div>
+      <div class="float-layer"></div>
+      <div class="clash-layer"></div>
       <div class="bottom-right">
         <div class="route-drawer" style="display:none"></div>
         <div style="display:flex;gap:5px;align-items:stretch">
@@ -237,13 +255,24 @@ export class Hud {
       <div class="win-overlay" style="display:none"></div>
     `;
 
+    this.topbarEl = this.root.querySelector('.topbar')!;
     this.topbarLeft = this.root.querySelector('.team-col.left')!;
     this.topbarRight = this.root.querySelector('.team-col.right')!;
+    this.centerMenuBtn = this.root.querySelector('[data-action="menu"]')!;
+    this.centerMenuDrawer = this.root.querySelector('.top-menu-drawer')!;
+    this.centerMenuBtn.onclick = (e) => {
+      e.stopPropagation();
+      this.menuOpen = !this.menuOpen;
+      this.centerMenuDrawer.style.display = this.menuOpen ? 'flex' : 'none';
+      this.centerMenuBtn.textContent = this.menuOpen ? '菜单 ▴' : '菜单 ▾';
+      this.centerMenuBtn.classList.toggle('active', this.menuOpen);
+    };
     this.gpPill = this.root.querySelector('.gp-pill')!;
     this.modeTrainBtn = this.root.querySelector('[data-action="mt"]')!;
     this.mode1Btn = this.root.querySelector('[data-action="m1"]')!;
     this.mode2Btn = this.root.querySelector('[data-action="m2"]')!;
     this.qteLayer = this.root.querySelector('.qte-overlay')!;
+    this.clashLayer = this.root.querySelector('.clash-layer')!;
     this.bannerStack = this.root.querySelector('.banner-stack')!;
     this.bottomLeft = this.root.querySelector('.bottom-left')!;
     this.routeDrawer = this.root.querySelector('.route-drawer')!;
@@ -380,7 +409,11 @@ export class Hud {
         ev.kind === 'water_blink' ||
         ev.kind === 'evo_rechoose' ||
         ev.kind === 'element_reaction' ||
-        ev.kind === 'red_flash'
+        ev.kind === 'red_flash' ||
+        ev.kind === 'clash_start' ||
+        ev.kind === 'clash_win' ||
+        ev.kind === 'clash_escape' ||
+        ev.kind === 'clash_timeout'
       ) {
         this.announcements.unshift({ text: ev.text ?? '', color: hex, ttl: 165 });
         if (this.announcements.length > 3) this.announcements.pop();
@@ -599,6 +632,7 @@ export class Hud {
       B: formatKeyLabel(b.dash),
       LT: formatKeyLabel(b.dodge),
       RT: formatKeyLabel(b.ult),
+      RB: formatKeyLabel(b.clash),
     };
   }
 
@@ -612,6 +646,7 @@ export class Hud {
       B: formatGamepadButton(gb.dash, st),
       LT: formatGamepadButton(gb.dodge, st),
       RT: formatGamepadButton(gb.ult, st),
+      RB: formatGamepadButton(gb.clash, st),
     };
   }
 
@@ -1018,6 +1053,9 @@ export class Hud {
     roundStartTimer = 0,
     startHoldFrames = 0,
     activeDevice: 'keyboard' | 'gamepad' = 'keyboard',
+    clash: ClashState | null = null,
+    getClashAnchors?: (fighterId: string) => Record<ClashAnchorSlot, { x: number; y: number; z: number }> | null,
+    clashReady = false,
   ): void {
     this.activeDevice = activeDevice;
     // Centered Wait... -> START! banner!
@@ -1034,7 +1072,7 @@ export class Hud {
       camBtn.textContent = cameraMode === 'free' ? '视角:自由' : '视角:锁定';
       camBtn.classList.toggle('active', cameraMode === 'free');
     }
-    const showCine = Boolean(cine?.active);
+    const showCine = Boolean(cine?.active) || clash?.phase === 'intro';
     this.cineTop.classList.toggle('open', showCine);
     this.cineBot.classList.toggle('open', showCine);
     // Bookmark ribbon slides in right after the deity merges (progress 0.34 -> 0.86) and smoothly retracts on landing!
@@ -1054,16 +1092,23 @@ export class Hud {
     this.mode1Btn.classList.toggle('active', mode === '1v1');
     this.mode2Btn.classList.toggle('active', mode === '2v2');
 
+    // Keep screen ultra clean during clash & deity cinematics!
+    const minimalHud = Boolean(clash) || showCine;
+    this.topbarEl.classList.toggle('hud-minimal', minimalHud);
+    this.bottomLeft.classList.toggle('hud-hidden', Boolean(clash));
+    const br = this.root.querySelector('.bottom-right') as HTMLElement | null;
+    if (br) br.classList.toggle('hud-hidden', Boolean(clash));
+
     const gpStyleLive = this.cb.getEffectiveGamepadStyle();
     const gpTag = gpStyleLive === 'ps' ? 'DualSense(PS)' : 'Xbox';
     const kbMapLive = this.getActiveButtonLabelMap();
     const bindsLive = this.cb.getKeyBindings();
     if (activeDevice === 'gamepad' && gamepadConnected) {
       this.gpPill.classList.add('ok');
-      this.gpPill.textContent = `${gpTag} · ${gamepadName.slice(0, 22)} | ${kbMapLive.A} 普攻 | ${kbMapLive.X} 远程 | ${kbMapLive.Y} 格挡 | ${kbMapLive.B} 突进 | ${kbMapLive.LT} 闪避 | ${kbMapLive.RT} 大招`;
+      this.gpPill.textContent = `${gpTag} · ${gamepadName.slice(0, 18)}`;
     } else {
       this.gpPill.classList.remove('ok');
-      this.gpPill.textContent = `键盘模式 · ${formatKeyLabel(bindsLive.up)}${formatKeyLabel(bindsLive.left)}${formatKeyLabel(bindsLive.down)}${formatKeyLabel(bindsLive.right)} 移动 | ${kbMapLive.A} 普攻 | ${kbMapLive.X} 远程 | ${kbMapLive.Y} 格挡 | ${kbMapLive.B} 突进 | ${kbMapLive.RT} 大招 | ${formatKeyLabel(bindsLive.evo)} 变身 | ${kbMapLive.LT} 闪避`;
+      this.gpPill.textContent = `键盘 · ${formatKeyLabel(bindsLive.up)}${formatKeyLabel(bindsLive.left)}${formatKeyLabel(bindsLive.down)}${formatKeyLabel(bindsLive.right)} / ${kbMapLive.A}${kbMapLive.X}${kbMapLive.Y}${kbMapLive.B} / ${kbMapLive.RB}`;
     }
 
     const player = fighters.find((f) => f.isPlayerControlled) ?? fighters[0];
@@ -1076,14 +1121,9 @@ export class Hud {
       .map((f) => this.renderFighterCard(f, f.id === player?.targetId))
       .join('');
 
-    // Announcements
-    for (let i = this.announcements.length - 1; i >= 0; i--) {
-      this.announcements[i].ttl--;
-      if (this.announcements[i].ttl <= 0) this.announcements.splice(i, 1);
-    }
-    this.bannerStack.innerHTML = this.announcements
-      .map((a) => `<div class="banner-item" style="color:${a.color}">${a.text}</div>`)
-      .join('');
+    // Top banner popups silenced to keep the arena clean and uncluttered!
+    this.announcements.length = 0;
+    if (this.bannerStack.innerHTML !== '') this.bannerStack.innerHTML = '';
 
     // Decay divine screen flash
     if (this.flashAlpha > 0.01) {
@@ -1246,6 +1286,10 @@ export class Hud {
         ${slot('X', s1Name, player.skill1Cooldown, isWitchCloneAlive, '在场中')}
         ${slot('Y', s2Name, player.skill2Cooldown)}
         ${slot('B', s3Name, player.skill3Cooldown)}
+        <div class="skill-slot ${clashReady ? 'clash-ready' : 'locked'}">
+          <div class="slot-key">${kbMapLive.RB}</div>
+          <div class="slot-name">${clashReady ? '连招!' : '连招'}</div>
+        </div>
         ${slot('RT', s4Label, player.skill4Cooldown, player.evoTier < 1)}
         ${slot('LT', '闪避', player.dodgeCooldown)}
       `;
@@ -1253,30 +1297,133 @@ export class Hud {
       if (this.guideOpen) {
         const formatRouteHint = (hint: string) =>
           hint
+            .replace(/\bRB\b/g, kbMapLive.RB)
             .replace(/\bLT\b/g, kbMapLive.LT)
             .replace(/\bRT\b/g, kbMapLive.RT)
             .replace(/\bA\b/g, kbMapLive.A)
             .replace(/\bX\b/g, kbMapLive.X)
             .replace(/\bY\b/g, kbMapLive.Y)
             .replace(/\bB\b/g, kbMapLive.B);
-        const routesHtml = COMBO_ROUTES.filter((r) => !r.tier2Only || player.evoTier >= 2)
-          .map(
-            (r) =>
-              `<div class="guide-row"><span style="color:#${r.accentHex.toString(16).padStart(6, '0')}">${r.name}</span><span>${formatRouteHint(r.hint)}</span></div>`,
-          )
-          .join('');
+        const routesHtml = COMBO_ROUTES.map(
+          (r) =>
+            `<div class="guide-row"><span style="color:#${r.accentHex.toString(16).padStart(6, '0')}">${r.name}</span><span>${formatRouteHint(r.hint)}</span></div>`,
+        ).join('');
         const counterHighlight = player.counterWindow > 0 ? 'background:rgba(250,204,21,0.22);border:1px solid #fde047;border-radius:4px;padding:2px 4px;margin-bottom:4px' : 'margin-bottom:4px';
         const counterHint = `${kbMapLive.A} → ${kbMapLive.B} → ${kbMapLive.X} (1.55×伤·强击飞·零CD)`;
         this.routeDrawer.innerHTML = `
-          <div style="color:#fde047;font-weight:800;margin-bottom:3px">无后摇连招套 (无视CD·结尾击飞)</div>
-          <div class="guide-row" style="${counterHighlight}"><span style="color:#fde047">⚡ 完美闪避反击套</span><span>${counterHint}</span></div>
+          <div style="color:#fde047;font-weight:800;margin-bottom:3px">受击后按 ${kbMapLive.RB} 进入连招待读 (双方定身3s·4键破绽)</div>
           ${routesHtml}
+          <div class="guide-row" style="${counterHighlight};margin-top:4px"><span style="color:#fde047">⚡ 完美闪避反击套</span><span>${counterHint}</span></div>
           <div class="guide-row" style="margin-top:4px;color:#94a3b8"><span>变身 / 重选</span><span class="keycap">${isKb ? 'Q / F' : 'L3 / R3'}</span></div>
-          <div class="guide-row" style="color:#94a3b8"><span>锁敌 / 换目标</span><span class="keycap">${isKb ? 'G / E(Tab)' : '→ / LB'}</span></div>
+          <div class="guide-row" style="color:#94a3b8"><span>锁敌 / 换目标</span><span class="keycap">${isKb ? 'G / Tab' : '→ / LB'}</span></div>
           <div class="guide-row" style="color:#94a3b8"><span>自由视角 / 重开</span><span class="keycap">${isKb ? 'C / 退格' : '↑ / ↓'}</span></div>
         `;
       }
       this.routeDrawer.style.display = this.guideOpen ? 'block' : 'none';
+    }
+
+    // === RB Combo Clash Standoff QTE Overlay (projected onto live 3D body/weapon anchors!) ===
+    if (clash) {
+      const anchorLabels: Record<ClashAnchorSlot, string> = {
+        hilt: '剑柄',
+        blade_tip: '剑锋',
+        hand_l: '左手',
+        hand_r: '右手',
+        eye: '眼部',
+        chest: '胸口',
+      };
+      const localIsDef = player?.id === clash.defenderId;
+      const html: string[] = [];
+
+      if (clash.phase === 'intro') {
+        html.push(`
+          <div class="clash-intro-banner">
+            <div class="clash-intro-sub">COMBO STANDOFF · 互相定身</div>
+            <div class="clash-intro-title">连 招 待 读</div>
+          </div>
+        `);
+      } else if (clash.phase === 'duel') {
+        const routeMeta = clash.selectedRoute ? CLASH_ROUTES[clash.selectedRoute] : null;
+        const accent = localIsDef ? '#38bdf8' : routeMeta?.cssColor ?? '#fde047';
+        const pct = Math.max(0, Math.min(100, (clash.timer / Math.max(1, clash.maxTimer)) * 100));
+        html.push(`
+          <div class="clash-fpv-frame ${localIsDef ? 'def' : 'atk'}" style="--fpv-color:${accent}">
+            <div class="clash-edge-timer" style="width:${pct}%;background:${accent}"></div>
+          </div>
+        `);
+
+        if (localIsDef) {
+          // Defender sees 1 active escape QTE button projected onto Attacker's hilt/blade/hand/eye!
+          const curIdx = Math.min(clash.defIndex, clash.defButtons.length - 1);
+          const slotName = clash.defAnchors[curIdx] ?? 'hilt';
+          const btn = clash.defButtons[curIdx];
+          const anchors = getClashAnchors?.(clash.attackerId);
+          const pos3 = anchors?.[slotName];
+          const sp = pos3 ? project(pos3.x, pos3.y, pos3.z) : { x: window.innerWidth * 0.5, y: window.innerHeight * 0.44, visible: true };
+          const sx = sp.visible ? sp.x : window.innerWidth * 0.5;
+          const sy = sp.visible ? sp.y : window.innerHeight * 0.44;
+          const missCls = clash.defMissFlash > 0 ? 'miss' : '';
+          html.push(`
+            <div class="clash-anchor-qte def ${missCls}" style="left:${sx}px;top:${sy}px">
+              <div class="clash-ring"></div>
+              <div class="clash-btn-big">${kbMapLive[btn] ?? btn}</div>
+              <div class="clash-part-tag">${anchorLabels[slotName]} · ${curIdx + 1}/3</div>
+            </div>
+          `);
+        } else {
+          // Attacker sees 4 glowing WEAK POINTS (破绽) projected onto Defender's body!
+          const anchors = getClashAnchors?.(clash.defenderId);
+          const fallbackOff: [number, number][] = [
+            [0, -110],
+            [0, -10],
+            [-95, -20],
+            [95, -20],
+          ];
+          clash.atkAnchors.forEach((slotName, idx) => {
+            const pos3 = anchors?.[slotName];
+            const sp = pos3 ? project(pos3.x, pos3.y, pos3.z) : null;
+            const sx = sp?.visible ? sp.x : window.innerWidth * 0.5 + fallbackOff[idx][0];
+            const sy = sp?.visible ? sp.y : window.innerHeight * 0.48 + fallbackOff[idx][1];
+            const shattered = idx < clash.atkIndex;
+            const isCurrent = Boolean(clash.selectedRoute) && idx === clash.atkIndex;
+            const reqBtn = isCurrent ? clash.atkButtons[idx] : null;
+            const missCls = isCurrent && clash.atkMissFlash > 0 ? 'miss' : '';
+            html.push(`
+              <div class="clash-weakpoint ${shattered ? 'shattered' : isCurrent ? 'current' : 'idle'} ${missCls}" style="left:${sx}px;top:${sy}px;${routeMeta ? `--wp-color:${routeMeta.cssColor}` : ''}">
+                <div class="wp-diamond"></div>
+                ${
+                  shattered
+                    ? `<div class="wp-done">碎</div>`
+                    : reqBtn
+                      ? `<div class="wp-key">${kbMapLive[reqBtn] ?? reqBtn}</div>`
+                      : `<div class="wp-num">${idx + 1}</div>`
+                }
+              </div>
+            `);
+          });
+
+          if (!clash.selectedRoute) {
+            const routeCards = (['alpha', 'beta', 'gamma', 'delta'] as const)
+              .map((rid) => {
+                const m = CLASH_ROUTES[rid];
+                return `
+                  <div class="clash-pick-card" style="border-color:${m.cssColor}">
+                    <span class="clash-pick-key" style="background:${m.cssColor}">${kbMapLive[m.button] ?? m.button}</span>
+                    <span class="clash-pick-name" style="color:${m.cssColor}">${m.shortName}</span>
+                  </div>
+                `;
+              })
+              .join('');
+            html.push(`<div class="clash-pick-row">${routeCards}</div>`);
+          }
+        }
+      } else if (clash.phase === 'combo_exec') {
+        // Keep combo execution 100% pure & uncluttered — no top progress banner!
+      }
+
+      this.clashLayer.innerHTML = html.join('');
+    } else if (this.clashLayer.innerHTML !== '') {
+      this.clashLayer.innerHTML = '';
     }
 
     // Floating 3D text projection

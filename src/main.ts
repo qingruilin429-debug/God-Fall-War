@@ -328,7 +328,9 @@ function frame(now: number): void {
       fighterId: engine.cinematicFighterId,
       colorHex: engine.cinematicColorHex,
       family: engine.cinematicFamily,
-    }, engine.lockOnEnabled);
+    }, engine.lockOnEnabled, engine.clash);
+    const localPlayer = engine.fighters.find((f) => f.isPlayerControlled) ?? engine.fighters[0];
+    const clashReady = Boolean(localPlayer && engine.canStartClash(localPlayer));
     hud.update(
       engine.mode,
       engine.fighters,
@@ -350,6 +352,9 @@ function frame(now: number): void {
       engine.roundStartTimer,
       engine.startHoldFrames,
       input.activeDevice,
+      engine.clash,
+      (fid) => scene3d.getClashAnchors(fid),
+      clashReady,
     );
   } catch (err) {
     showCrashBanner(err);
